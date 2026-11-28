@@ -41,7 +41,7 @@ export class SettingsMenu {
         <label class="row"><span>Music</span><input type="range" id="sMus" min="0" max="1" step="0.01" /></label>
         <label class="row sw"><span>Mute everything</span><input type="checkbox" id="sMute" /><i></i></label>
         <label class="row sw"><span>Reduced motion<small>Less shake, no freeze frames or flashes</small></span><input type="checkbox" id="sMotion" /><i></i></label>
-        <label class="row sw"><span>Low quality<small>Turns off bloom and anti-aliasing for slower machines</small></span><input type="checkbox" id="sLow" /><i></i></label>
+        <label class="row sw"><span>Low quality<small>Lower resolution, no film grain, for slower machines</small></span><input type="checkbox" id="sLow" /><i></i></label>
         <div class="btns"><button class="btn primary" id="sResume">Resume</button><button class="btn ghost" id="sReset">Reset progress</button></div>
         <p class="hintline">Esc to resume</p>
       </div>`;

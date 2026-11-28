@@ -37,11 +37,11 @@ URL flags for testing: `?dev=1` (skip the title, dev panel on the backquote key,
 
 ## How it's built
 
-Vite + TypeScript + Three.js + GSAP + Web Audio. No backend, no assets downloaded at runtime: every model, texture and sound is generated in code (see [CREDITS.md](CREDITS.md)).
+Vite + TypeScript + Canvas 2D + GSAP + Web Audio. No backend, no assets downloaded at runtime: every drawing and sound is generated in code (see [CREDITS.md](CREDITS.md)).
 
-- `src/config.ts` — every tuning number: objects, upgrades, powerups, heat, economy curve, finale timing, camera.
+- `src/config.ts` — every tuning number: objects, upgrades, powerups, heat, economy curve, finale timing.
 - `src/game/` — pure game logic with no rendering: the simulation (`sim.ts`), upgrade math (`upgrades.ts`), versioned save (`save.ts`). Covered by `tests/`.
-- `src/render/` — scene, press, objects and their deformation, debris physics, particles, post-processing.
+- `src/r2d/` — the illustrated 2D renderer: the workshop (`room.ts`), the press and every upgrade on it (`machine.ts`), the twelve objects drawn through a deforming warp (`items.ts`), debris that drops through the trapdoor into the bin window (`bits.ts`), break bursts (`fx.ts`), and framing/caching/post (`renderer.ts`).
 - `src/audio/audio.ts` — procedural sound and music.
 - `src/ui/` — HUD, upgrade panel, title screen, pause/finale overlays, dev panel.
 - `scripts/balance.ts` — a bot that plays the real simulation and checks the pacing targets.

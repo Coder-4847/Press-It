@@ -318,14 +318,14 @@ export function drawMachineLive(g: Ctx, s: MachineState) {
         : hgrad(g, cx - rodW / 2, cx + rodW / 2, [[0, '#6c7177'], [0.35, '#c2c6ca'], [1, '#5c6167']]);
       g.fillRect(cx - rodW / 2, rodTop, rodW, rodBot - rodTop);
       if (heat01 > 0.5) {
-        g.fillStyle = `rgba(255,90,30,${(heat01 - 0.5) * 0.5})`;
+        g.fillStyle = `rgba(255,130,50,${(heat01 - 0.5) * 0.3})`;
         g.fillRect(cx - rodW / 2, rodTop, rodW, rodBot - rodTop);
       }
     }
     const bx = cx - bw / 2;
     if (s.fx.coolant && L.cooling < 7) frost(g, bx, bw);
     if (heat01 > 0.45) {
-      g.fillStyle = `rgba(255,80,20,${(heat01 - 0.45) * 0.55})`;
+      g.fillStyle = `rgba(255,120,50,${(heat01 - 0.45) * 0.3})`;
       rr(g, bx, HOUSE.y + HOUSE.h, bw, BARREL_BOT - HOUSE.y - HOUSE.h - 14, 6);
       g.fill();
     }
@@ -521,7 +521,7 @@ export function drawBinFront(g: Ctx, s: MachineState) {
   text(g, 'FULL', x1 - 44, y0 + 16, { size: 11, color: 'rgba(255,255,255,0.5)', weight: 700, align: 'right' });
   // vault wheel
   if (L.bin >= 6) {
-    const wx = x0 - 2, wy = (y0 + y1) / 2;
+    const wx = x1 + 4, wy = (y0 + y1) / 2;
     g.strokeStyle = '#e6c56c';
     g.lineWidth = 4;
     g.beginPath();
@@ -680,7 +680,7 @@ export function drawPlate(g: Ctx, s: MachineState) {
   if (heat01 > 0.4) {
     g.save();
     g.globalCompositeOperation = 'lighter';
-    g.fillStyle = `rgba(255,70,15,${(heat01 - 0.4) * 0.5})`;
+    g.fillStyle = `rgba(255,115,25,${(heat01 - 0.4) * 0.42})`;
     rr(g, PLATE.x0 + 6, faceY, PLATE.x1 - PLATE.x0 - 12, faceH + 2, 3);
     g.fill();
     g.restore();

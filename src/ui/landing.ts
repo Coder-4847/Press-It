@@ -25,7 +25,7 @@ const SHOP = [
   { t: 'A workshop that fills up', d: 'Work lights, tool boards, posters, an epoxy floor and a neon sign.' },
 ];
 
-/** The title screen: a live 3D press behind a stamped wordmark, then a how-to below the fold. */
+/** The title screen: the live press behind a stamped wordmark, then a how-to below the fold. */
 export class Landing {
   el: HTMLElement;
   private tl: gsap.core.Timeline | null = null;

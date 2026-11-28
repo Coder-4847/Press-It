@@ -184,8 +184,13 @@ export class Hud {
     }
     const stripTop = this.el.strip.getBoundingClientRect().top - this.root.getBoundingClientRect().top;
     const baseBottom = Math.max(0, H - stripTop) + 8;
-    const top = this.el.moneyBox.getBoundingClientRect().bottom - this.root.getBoundingClientRect().top + 8;
-    return { right: 0, bottom: Math.max(baseBottom, w), top };
+    // in short landscape the cash plate sits beside the press, not above it
+    const wideShort = window.innerWidth / window.innerHeight > 1.3;
+    const top = wideShort ? 6 : this.el.moneyBox.getBoundingClientRect().bottom - this.root.getBoundingClientRect().top + 8;
+    // keep the press clear of the HOLD button too (there is spare height on tall screens)
+    const holdTop = this.el.hold.getBoundingClientRect().top - this.root.getBoundingClientRect().top;
+    const holdBottom = holdTop > 0 && window.innerWidth < window.innerHeight ? H - holdTop + 6 : 0;
+    return { right: 0, bottom: Math.max(baseBottom, holdBottom, w), top };
   }
   private applyPanelWidth(w: number) {
     const sheet = this.isSheet();

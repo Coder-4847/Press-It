@@ -188,7 +188,7 @@ function drawPedestal(g: Ctx, owned: boolean) {
   g.fillStyle = C.paper;
   g.fillRect(x + 22, plinth + 40, w - 44, 40);
   text(g, 'THE DIAMOND', x + w / 2, plinth + 58, { size: 15, color: '#222', align: 'center', weight: 800 });
-  text(g, owned ? 'ON LOAN TO THE PRESS' : '$3,000,000', x + w / 2, plinth + 74, { size: 11, color: C.red, align: 'center', font: FONT.mono, weight: 500 });
+  text(g, owned ? 'ON THE PRESS' : '$3,000,000', x + w / 2, plinth + 74, { size: 11, color: C.red, align: 'center', font: FONT.mono, weight: 500 });
   // glass case
   g.save();
   g.fillStyle = 'rgba(170,210,235,0.10)';
@@ -211,25 +211,26 @@ function drawPedestal(g: Ctx, owned: boolean) {
 function drawWorkshop(g: Ctx, L: Levels) {
   if (L.workshop >= 2) {
     // pegboard of tools on the left wall
-    panel(g, 60, 170, 260, 200, { base: '#6d5233', hi: '#80623f', lo: '#523c24', r: 4, shadow: 14 });
+    const px = 24, py = 150, pw = 196, ph = 190;
+    panel(g, px, py, pw, ph, { base: '#6d5233', hi: '#80623f', lo: '#523c24', r: 4, shadow: 14 });
     g.fillStyle = 'rgba(0,0,0,0.3)';
-    for (let x = 74; x < 310; x += 16) for (let y = 184; y < 360; y += 16) g.fillRect(x, y, 3, 3);
+    for (let x = px + 12; x < px + pw - 8; x += 16) for (let y = py + 12; y < py + ph - 8; y += 16) g.fillRect(x, y, 3, 3);
     g.strokeStyle = '#d0d5da';
     g.lineWidth = 6;
     g.lineCap = 'round';
     g.beginPath();
-    g.moveTo(100, 200); g.lineTo(100, 300); g.moveTo(84, 200); g.lineTo(118, 200); // hammer
-    g.moveTo(160, 300); g.lineTo(190, 210); // wrench
+    g.moveTo(px + 36, py + 30); g.lineTo(px + 36, py + 130); g.moveTo(px + 20, py + 30); g.lineTo(px + 54, py + 30); // hammer
+    g.moveTo(px + 86, py + 130); g.lineTo(px + 112, py + 42); // wrench
     g.stroke();
     g.beginPath();
-    g.arc(194, 202, 12, 2.6, 0.9);
+    g.arc(px + 116, py + 34, 12, 2.6, 0.9);
     g.stroke();
     g.fillStyle = C.red;
-    rr(g, 230, 200, 70, 22, 4); g.fill(); // saw handle-ish tool
+    rr(g, px + 136, py + 30, 46, 20, 4); g.fill(); // saw handle
     g.fillStyle = '#c3c8cd';
-    g.fillRect(238, 222, 56, 70);
+    g.fillRect(px + 142, py + 50, 36, 70);
     g.fillStyle = '#e0701f';
-    rr(g, 84, 320, 50, 30, 4); g.fill(); // tape measure
+    rr(g, px + 22, py + 148, 48, 28, 4); g.fill(); // tape measure
   }
   if (L.workshop >= 3) {
     // safety poster
@@ -312,7 +313,7 @@ export function drawRoomDynamic(g: Ctx, s: RoomState, time: number, magnetPulse:
 
   // pendant shop lamp over the feed conveyor
   {
-    const lx = 230, ly = 300 + Math.sin(time * 0.6) * 1.5;
+    const lx = 236, ly = 372 + Math.sin(time * 0.6) * 1.5;
     g.strokeStyle = '#151719';
     g.lineWidth = 2.5;
     g.beginPath();
@@ -430,7 +431,7 @@ export function drawRoomDynamic(g: Ctx, s: RoomState, time: number, magnetPulse:
     g.shadowColor = '#ff6a13';
     g.shadowBlur = 26 * fl;
     g.fillStyle = `rgba(255,${190 + 30 * fl},${150 + 40 * fl},${0.95 * fl})`;
-    g.fillText('PRESS IT', 190, 450);
+    g.fillText('PRESS IT', 1355, 500);
     g.restore();
   }
 }
@@ -439,13 +440,13 @@ export function drawRoomDynamic(g: Ctx, s: RoomState, time: number, magnetPulse:
 export function drawLampLight(g: Ctx, dim: number) {
   g.save();
   g.globalCompositeOperation = 'screen';
-  const gr = g.createRadialGradient(230, 320, 10, 230, 640, 520);
+  const gr = g.createRadialGradient(236, 390, 10, 236, 680, 480);
   gr.addColorStop(0, `rgba(255,214,150,${0.26 * (1 - dim)})`);
   gr.addColorStop(1, 'rgba(255,214,150,0)');
   g.fillStyle = gr;
   g.beginPath();
-  g.moveTo(176, 310);
-  g.lineTo(284, 310);
+  g.moveTo(182, 382);
+  g.lineTo(290, 382);
   g.lineTo(520, 968);
   g.lineTo(-60, 968);
   g.closePath();

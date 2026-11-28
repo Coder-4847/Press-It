@@ -359,7 +359,7 @@ function engine(): ItemDef {
     w: 272, h: 224, bulge: 0.38, lean: 0.7, crackColor: 'rgba(30,18,10,0.95)', crackGlow: 'rgba(255,110,20,0.8)', crackWidth: 2.4, cracks: makeCracks(88, 0, 80, 120, 50, 14),
     wobble: (x, _y, st) => [0, -smooth(st.d, 0.25, 1) * 22 * Math.cos((x / 272) * Math.PI)],
     draw: (p, st) => {
-      p.poly(rrect(-112, 0, 224, 32, 6), '#26292c');
+      p.poly(rrect(-112, 0, 224, 32, 6), { v: [[0, '#5a6066'], [1, '#33373b']] }, 'rgba(0,0,0,0.4)');
       p.poly(rrect(-136, 26, 272, 122, 8), { v: [[0, '#7b828a'], [1, '#3f4449']] }, 'rgba(0,0,0,0.4)');
       p.line([[-136, 118], [136, 118]], 'rgba(0,0,0,0.25)', 3);
       p.poly(rrect(-122, 146, 244, 28, 6), { v: [[0, '#f0782b'], [1, '#b8480d']] });
@@ -449,7 +449,7 @@ function meteor(): ItemDef {
 function diamond(): ItemDef {
   const gem: Pt[] = [[0, 0], [108, 118], [80, 160], [-80, 160], [-108, 118]];
   return {
-    w: 216, h: 192, bulge: 0.18, lean: 0, crackColor: 'rgba(235,250,255,1)', crackGlow: 'rgba(120,200,255,0.95)', crackWidth: 2.4, cracks: makeCracks(21, 0, 110, 80, 55, 20),
+    w: 216, h: 192, bulge: 0.18, lean: 0, crackColor: 'rgba(240,252,255,0.95)', crackGlow: 'rgba(120,200,255,0.4)', crackWidth: 1.5, cracks: makeCracks(21, 0, 110, 80, 55, 13),
     draw: (p) => {
       const dense: Pt[] = [];
       for (let i = 0; i < gem.length; i++) {

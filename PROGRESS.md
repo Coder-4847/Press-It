@@ -182,3 +182,24 @@ Play the whole game and rank what feels cheap; fix timing, lighting, materials, 
 ### NOT verified (be honest)
 - Real-GPU frame rate still unmeasured (software GL only). The draw-call and pixel cuts are real; whether that reaches 60 fps on a mid-range laptop isn't known.
 - The new mix is measured, not listened to.
+
+## Rework: 2D illustrated look (after Phase 4)
+
+Feedback from the owner: the 3D version framed badly (a dark empty band on the left, the heat bar floating in it, the can huge, the bin cut off) and they wanted a different, 2D aesthetic modelled on a reference screenshot of an illustrated office-shredder game.
+
+**What changed**
+- The Three.js renderer is gone. A Canvas 2D renderer (`src/r2d/`) draws a flat, illustrated workshop: cream "PRESSMASTER 400" press with nameplate and red badge, POWER/HOT/LOCK/AUTO lamps, a MOTOR HEAT dial (green/amber/red, +25% band, digital readout) that replaces the old DOM heat bar, a bin window where scrap piles up, an intake hatch with a strip curtain and feed conveyor, pendant lamp, wall clock with the real time, a calendar for the current month with the days crossed off, filing cabinet with a #1 BOSS mug, night window, the Diamond in a glass case, and a paper price tag for the current object.
+- All twelve objects are drawn as vector illustrations that squash, bulge, lean and crack as damage rises (glowing cracks for the meteorite and the Diamond, a TV whose picture dies, an engine that pops its bolts).
+- The scrap now drops through a trapdoor into the bin window and is stamped into a permanent pile there until the bin empties.
+- Every upgrade is still visible: bigger cylinders and more hoses (force), chrome rods and motion streaks (speed), one then two fans, then frost (cooling), ribbed/studded/tungsten/diamond-tip plate, a scanner arm with a sweeping beam (appraiser), crate/steel/vault bin window, a lever worked by a robot arm (auto), an electromagnet (magnet), and the room fills up (workshop). Prestige finishes repaint the press.
+- The view is framed from the space the HUD leaves free (top bar, object strip, side panel on desktop; sheet, strip and HOLD button on phones; short landscape handled separately), so nothing is cropped and there is no dead area.
+- HUD restyled to match: riveted "PETTY CASH" plate with flip digits and an objects-crushed count, cream keycap buttons, "REQUISITIONS" panel of riveted dark metal with label-tape titles (red for the special ones), typewriter descriptions, cream price buttons with an affordability LED and level dots; paper tags for objects; a red mushroom HOLD button in a yellow collar; tape hints/toasts/banners; paper dialogs for pause and the finale report.
+- Bundle: ~80 KB gzipped JS (was ~250 KB with Three.js).
+
+**Verified**
+- `tsc`, 58 tests and the build pass.
+- Screenshots at 2000×1250, 1440×810, 1024×768, 844×390 and 390×844: idle, mid-crush, break, after-break (pile in the bin), fully upgraded machine, title screen, finale push-in, shatter and stats; no console errors.
+- Frame rate on the production build in headless Chromium with software rendering (no GPU): 60 fps at 1440×810 and on a 390×844 phone at 3×; 33 fps at 1920×1080 @2×. The canvas is capped at ~4 MP, grain/vignette/lamp light are baked into the cached background, and the existing auto-quality switch drops to ~2 MP if a machine stays under 32 fps.
+
+**NOT verified**
+- Real-GPU devices (expected faster than the software numbers above, not measured).

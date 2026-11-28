@@ -64,7 +64,6 @@ export class Renderer2D {
   private play: View = { k: 1, ox: 0, oy: 0 };
   private hero: View = { k: 1, ox: 0, oy: 0 };
   private cache: { c: HTMLCanvasElement; x0: number; y0: number; w: number; h: number; key: string } | null = null;
-  private vignette: HTMLCanvasElement | null = null;
   private grain = grainTile(256);
   private grainPat: CanvasPattern | null = null;
   private items = new Map<string, ItemDef>();
@@ -93,10 +92,11 @@ export class Renderer2D {
     const r = this.canvas.getBoundingClientRect();
     this.w = Math.max(1, r.width || window.innerWidth);
     this.h = Math.max(1, r.height || window.innerHeight);
-    this.dpr = Math.min(window.devicePixelRatio || 1, this.low ? 1.25 : 2);
+    // cap the backing store (~4 MP, ~2 MP on low) so big high-density screens stay smooth
+    const budget = this.low ? 2.2e6 : 4.2e6;
+    this.dpr = Math.max(0.75, Math.min(window.devicePixelRatio || 1, this.low ? 1.25 : 2, Math.sqrt(budget / (this.w * this.h))));
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
-    this.vignette = null;
     this.computeViews();
   }
 
@@ -171,6 +171,24 @@ export class Renderer2D {
     drawRoomStatic(g, room, x0, x1, y0, y1);
     drawHatch(g);
     drawMachineStatic(g, levels, prestige);
+    // things that used to be full-screen passes every frame, baked in once
+    drawLampLight(g, 0);
+    const vcx = (this.w / 2 - v.ox) / v.k, vcy = (this.h * 0.47 - v.oy) / v.k;
+    const vr = Math.hypot(this.w, this.h) / v.k;
+    const vg = g.createRadialGradient(vcx, vcy, Math.min(this.w, this.h) * 0.35 / v.k, vcx, vcy, vr * 0.62);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.5)');
+    g.fillStyle = vg;
+    g.fillRect(x0, y0, x1 - x0, y1 - y0);
+    if (!this.low && this.grainPat) {
+      g.save();
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.globalCompositeOperation = 'overlay';
+      g.globalAlpha = 0.06;
+      g.fillStyle = this.grainPat;
+      g.fillRect(0, 0, c.width, c.height);
+      g.restore();
+    }
     this.cache = { c, x0, y0, w: x1 - x0, h: y1 - y0, key: '' };
   }
 
@@ -207,9 +225,6 @@ export class Renderer2D {
     this.view = { k, ox, oy };
     const sx = ox + this.shakeOff.x, sy = oy + this.shakeOff.y;
     const D = this.dpr;
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.fillStyle = '#151816';
-    g.fillRect(0, 0, this.canvas.width, this.canvas.height);
     g.setTransform(D * k, 0, 0, D * k, D * sx, D * sy);
     g.imageSmoothingEnabled = true;
 
@@ -248,7 +263,6 @@ export class Renderer2D {
       const def = this.item(it.def.kind);
       drawCurtain(g, it.x, def.w, def.h * it.s, f.time);
     } else drawCurtain(g, -9999, 0, 0, f.time);
-    drawLampLight(g, f.dim);
 
     // heat haze around the plate
     if (f.heat01 > 0.55) {
@@ -284,18 +298,6 @@ export class Renderer2D {
       g.fillRect(0, 0, this.w, this.h);
       g.globalCompositeOperation = 'source-over';
     }
-    if (!this.vignette) this.vignette = this.makeVignette();
-    g.drawImage(this.vignette, 0, 0, this.w, this.h);
-    if (!this.low && this.grainPat) {
-      g.save();
-      g.globalCompositeOperation = 'overlay';
-      g.globalAlpha = 0.07;
-      const ox2 = (Math.random() * 256) | 0, oy2 = (Math.random() * 256) | 0;
-      g.translate(-ox2, -oy2);
-      g.fillStyle = this.grainPat;
-      g.fillRect(0, 0, this.w + 256, this.h + 256);
-      g.restore();
-    }
   }
 
   private drawView(g: Ctx, v: ItemView, time: number) {
@@ -316,17 +318,6 @@ export class Renderer2D {
     g.fill();
     drawItem(g, def, v.x, y, { d: v.damage, s: v.s, t: time, strain: v.strain }, this.painter, v.golden, scale);
     g.restore();
-  }
-
-  private makeVignette() {
-    const c = makeCanvas(this.w, this.h);
-    const g = c.getContext('2d')!;
-    const gr = g.createRadialGradient(this.w / 2, this.h * 0.45, Math.min(this.w, this.h) * 0.35, this.w / 2, this.h * 0.5, Math.hypot(this.w, this.h) * 0.62);
-    gr.addColorStop(0, 'rgba(0,0,0,0)');
-    gr.addColorStop(1, 'rgba(0,0,0,0.5)');
-    g.fillStyle = gr;
-    g.fillRect(0, 0, this.w, this.h);
-    return c;
   }
 }
 
