@@ -276,9 +276,11 @@ export class DebrisField {
     const zLim = W.beltHalfWidth - 0.06;
     for (const P of this.pools.values()) {
       let dirty = P.dirty;
+      let alive = 0;
       for (let i = 0; i < P.cap; i++) {
         const st = P.state[i];
         if (st === 0) continue;
+        alive++;
         const i3 = i * 3;
         const i4 = i * 4;
 
@@ -413,6 +415,8 @@ export class DebrisField {
         P.mesh.instanceMatrix.needsUpdate = true;
         P.dirty = false;
       }
+      // empty pools cost a draw call (and a shadow pass) for nothing
+      P.mesh.visible = alive > 0;
     }
     if (this.binEmptying) {
       let any = false;

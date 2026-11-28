@@ -1,0 +1,49 @@
+# Press It
+
+**Play: https://coder-4847.github.io/Press-It/**
+
+A browser game about crushing things in a hydraulic press. Hold to press, watch the heat, spend what you earn on a bigger, faster, colder machine, unlock tougher objects, and finally break **The Diamond**.
+
+![Press It title screen](public/og.jpg)
+
+## How to play
+
+| | |
+|---|---|
+| **Hold** Space, the mouse, or the HOLD button | lower the press and crush |
+| **Let go** | lift and cool down; damage stays |
+| **Heat** | builds while you crush. At 100 the press locks until it cools to 40. Break something above 75 for +25% |
+| **Upgrades** | 9 of them, each one changes the machine or the room you can see |
+| **Powerups** | gold orbs appear every 25–60 s. Click within 6 s |
+| **The Diamond** | its damage resets the moment you let go or overheat. You need force *and* cooling |
+
+Keys: `Space` press · `1`–`0`, `-`, `=` pick object · `U` upgrades · `M` mute · `Esc` pause and settings.
+
+Progress saves in this browser. Settings include reduced motion and a low-quality mode; the game also drops to low quality by itself if the frame rate stays low.
+
+## Running it
+
+```bash
+npm install
+npm run dev        # local dev server
+npm test           # unit tests + the headless balance bot
+npm run balance    # print the pacing report (first upgrade, gaps, time to the Diamond)
+npm run build      # static build in dist/
+```
+
+Pushing to the default branch deploys to GitHub Pages via `.github/workflows/deploy.yml` (tests and build must pass first).
+
+URL flags for testing: `?dev=1` (skip the title, dev panel on the backquote key, `window.__press` hooks), `?play=1` (skip the title), `?fresh=1` (ignore and never write the save), `?q=low` (low quality).
+
+## How it's built
+
+Vite + TypeScript + Three.js + GSAP + Web Audio. No backend, no assets downloaded at runtime: every model, texture and sound is generated in code (see [CREDITS.md](CREDITS.md)).
+
+- `src/config.ts` — every tuning number: objects, upgrades, powerups, heat, economy curve, finale timing, camera.
+- `src/game/` — pure game logic with no rendering: the simulation (`sim.ts`), upgrade math (`upgrades.ts`), versioned save (`save.ts`). Covered by `tests/`.
+- `src/render/` — scene, press, objects and their deformation, debris physics, particles, post-processing.
+- `src/audio/audio.ts` — procedural sound and music.
+- `src/ui/` — HUD, upgrade panel, title screen, pause/finale overlays, dev panel.
+- `scripts/balance.ts` — a bot that plays the real simulation and checks the pacing targets.
+
+`PROGRESS.md` has the phase-by-phase build log, including what was and wasn't verified.

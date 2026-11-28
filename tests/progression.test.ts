@@ -454,3 +454,24 @@ describe('settings in the save', () => {
     expect(sanitize({ reducedMotion: false }).reducedMotion).toBe(false);
   });
 });
+
+describe('reload mid-powerup', () => {
+  it('keeps running powerups and a queued golden object across a save', () => {
+    const sim = ready(2);
+    sim.pending.push({ id: 5, kind: 'overdrive', ttl: 99, ttl0: 99 });
+    sim.collect(5);
+    sim.pending.push({ id: 6, kind: 'golden', ttl: 99, ttl0: 99 });
+    sim.collect(6);
+    run(sim, 3);
+    const left = sim.active.overdrive;
+    expect(left).toBeGreaterThan(5);
+    const sv = parseSave(JSON.stringify(sim.toSave()));
+    const sim2 = new Sim(2, { save: sv, powerups: false });
+    expect(sim2.active.overdrive).toBeCloseTo(left, 5);
+    expect(sim2.goldenActive).toBe(true); // the restored golden object is the one that rolls in
+  });
+
+  it('clamps tampered powerup timers', () => {
+    expect(sanitize({ powerups: { overdrive: 1e9, nitro: -4, coolant: 'x' } }).powerups).toEqual({ overdrive: 60, coolant: 0, goldrush: 0, nitro: 0 });
+  });
+});

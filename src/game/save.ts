@@ -28,6 +28,9 @@ export interface SaveData {
   lowQuality: boolean;
   /** bitmask of onboarding hints already shown */
   hints: number;
+  /** seconds left on timed powerups, so a reload mid-powerup keeps it */
+  powerups: { overdrive: number; coolant: number; goldrush: number; nitro: number };
+  goldenQueued: boolean;
 }
 
 export function defaultSave(): SaveData {
@@ -35,6 +38,7 @@ export function defaultSave(): SaveData {
     v: SAVE_VERSION, money: 0, levels: emptyLevels(), unlocked: OBJECTS.map((_, i) => i === 0), selected: 0,
     crushed: 0, earned: 0, overheats: 0, playTime: 0, volume: 0.7, muted: false, savedAt: 0,
     prestige: 0, beaten: 0, music: 0.55, reducedMotion: null, lowQuality: false, hints: 0,
+    powerups: { overdrive: 0, coolant: 0, goldrush: 0, nitro: 0 }, goldenQueued: false,
   };
 }
 
@@ -71,6 +75,11 @@ export function sanitize(raw: unknown): SaveData {
     reducedMotion: typeof r.reducedMotion === 'boolean' ? r.reducedMotion : null,
     lowQuality: r.lowQuality === true,
     hints: Math.floor(num(r.hints, 0, 255, 0)),
+    powerups: (() => {
+      const pu = (r.powerups && typeof r.powerups === 'object' ? r.powerups : {}) as Record<string, unknown>;
+      return { overdrive: num(pu.overdrive, 0, 60, 0), coolant: num(pu.coolant, 0, 60, 0), goldrush: num(pu.goldrush, 0, 60, 0), nitro: num(pu.nitro, 0, 60, 0) };
+    })(),
+    goldenQueued: r.goldenQueued === true,
   };
 }
 

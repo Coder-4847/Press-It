@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { canvasTex, rng, type Mats } from './materials';
+import { mergeStatic } from './merge';
 
 const FLOOR = CONFIG.world.floorY;
 
@@ -48,6 +49,11 @@ export class CoolingFans {
       this.fans.push({ root, spin });
     }
     this.group.visible = false;
+  }
+
+  /** Housings never move (only the blade group spins): merge them. */
+  mergeHousings() {
+    for (const f of this.fans) mergeStatic(f.root);
   }
 
   setLevel(L: number) {

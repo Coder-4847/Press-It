@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { canvasTex, rng, type Mats } from './materials';
 import type { Levels } from '../game/upgrades';
+import { mergeStatic } from './merge';
 
 const W = CONFIG.world;
 
@@ -18,6 +19,31 @@ function cyl(rt: number, rb: number, h: number, mat: THREE.Material, seg = 24) {
   m.castShadow = true;
   m.receiveShadow = true;
   return m;
+}
+
+let shaftMat: THREE.ShaderMaterial | null = null;
+function shaftMaterial() {
+  shaftMat ??= new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(1, 0.78, 0.55) }, uOpacity: { value: 0.2 } },
+    vertexShader: `varying float vH; varying float vFacing;
+      void main(){
+        vH = uv.y;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vec3 n = normalize(normalMatrix * normal);
+        vFacing = abs(dot(n, normalize(-mv.xyz)));
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uOpacity; varying float vH; varying float vFacing;
+      void main(){
+        float a = smoothstep(0.0, 0.85, vH) * smoothstep(1.0, 0.9, vH) * pow(vFacing, 2.2) * uOpacity;
+        gl_FragColor = vec4(uColor * a, a);
+      }`,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  return shaftMat;
 }
 
 export class World {
@@ -64,6 +90,11 @@ export class World {
     this.buildWorkshop();
     this.buildMagnet();
     this.buildDiamondCase();
+    // hundreds of static boxes and cylinders -> a few dozen draw calls
+    mergeStatic(this.group, [this.pile]);
+    for (const t of this.binTiers) mergeStatic(t);
+    for (const w of this.workshop) mergeStatic(w);
+    mergeStatic(this.caseGroup);
     this.heatLight = new THREE.PointLight(0xff5a14, 0, 7, 2);
     this.heatLight.position.set(0, 1.6, 1.4);
     this.group.add(this.heatLight);
@@ -155,24 +186,8 @@ export class World {
     bulb.position.set(x, y - 0.28, z);
     g.add(bulb);
     // faint light cone
-    const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(2.2, 6.5, 32, 1, true),
-      new THREE.MeshBasicMaterial({
-        map: canvasTex(4, 128, (c, w, h) => {
-          const gr = c.createLinearGradient(0, 0, 0, h);
-          gr.addColorStop(0, 'rgba(255,200,140,0.0)');
-          gr.addColorStop(0.08, 'rgba(255,200,140,0.22)');
-          gr.addColorStop(1, 'rgba(255,200,140,0)');
-          c.fillStyle = gr;
-          c.fillRect(0, 0, w, h);
-        }, { srgb: true }),
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        opacity: 0.16,
-      }),
-    );
+    // a soft light shaft: fades with height and toward its silhouette, so it has no hard edges
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(2.2, 6.5, 40, 1, true), shaftMaterial());
     cone.position.set(x, y - 3.5, z);
     g.add(cone);
     this.lampCones.push(cone);
@@ -352,7 +367,7 @@ export class World {
     for (const x of [-4.6, 6.3]) {
       const housing = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.16, 0.2), darkSteel);
       housing.position.set(x, 4.35, -4.85);
-      const tube = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.06, 0.1), new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.93, 0.8).multiplyScalar(2.2) }));
+      const tube = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.035, 0.06), new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.86, 0.68).multiplyScalar(1.15) }));
       tube.position.set(x, 4.25, -4.76);
       l1.add(housing, tube);
     }
@@ -394,12 +409,12 @@ export class World {
     // L3: posters
     const l3 = mk();
     const poster = (x: number, y: number, w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: canvasTex(256, Math.round((256 * h) / w), draw, { srgb: true }), roughness: 0.8 }));
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: canvasTex(256, Math.round((256 * h) / w), draw, { srgb: true }), roughness: 0.85, color: 0x9a9a9a }));
       m.position.set(x, y, -5.04);
       l3.add(m);
     };
     poster(2.0, 2.5, 1.5, 2.0, (g, w, h) => {
-      g.fillStyle = '#e8590c';
+      g.fillStyle = '#8f3a0b';
       g.fillRect(0, 0, w, h);
       g.fillStyle = '#16120d';
       g.font = '800 54px "Barlow Condensed", Arial Narrow, sans-serif';
@@ -495,6 +510,7 @@ export class World {
     cap.position.y = 0.3;
     m.add(cap);
     m.add(this.magnetCoils);
+    mergeStatic(m);
     m.visible = false;
     this.group.add(m);
   }
@@ -526,6 +542,7 @@ export class World {
         t.castShadow = true;
         this.magnetCoils.add(t);
       }
+      mergeStatic(this.magnetCoils);
     }
   }
 

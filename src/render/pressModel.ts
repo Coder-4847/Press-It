@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG, FINISHES } from '../config';
 import type { Mats } from './materials';
+import { mergeStatic } from './merge';
 import type { Levels } from '../game/upgrades';
 import { CoolingFans, LeverArm, Scanner, frostTexture, trailTexture } from './pressExtras';
 
@@ -157,6 +158,9 @@ export class PressModel {
 
     // ---- moving plate assembly
     this.plateMat = steel.clone();
+    // a touch darker than the frame steel, so the plate reads as metal under the key light, not a white plank
+    this.plateMat.color.setHex(0x80868d);
+    this.plateMat.envMapIntensity = 0.7;
     this.plateMat.emissive = new THREE.Color(0xff4a00);
     this.plateMat.emissiveIntensity = 0;
     this.platePlain = this.plateMat.color.clone();
@@ -209,6 +213,12 @@ export class PressModel {
     this.scanner = new Scanner(mats);
     this.lever = new LeverArm(mats);
     g.add(this.fans.group, this.scanner.group, this.lever.group);
+    // the frame and the plate never change shape: draw each as a handful of merged meshes
+    mergeStatic(g, [...this.hoses, ...this.barrels, ...this.rings, ...this.rods, ...this.frost, ...this.trails]);
+    mergeStatic(this.plate);
+    mergeStatic(this.lever.group);
+    mergeStatic(this.scanner.group);
+    this.fans.mergeHousings();
     this.setPlateY(P.plateUpY);
   }
 
@@ -286,6 +296,7 @@ export class PressModel {
         d.add(tips);
       }
     }
+    mergeStatic(d);
   }
 
   /** Prestige paint job (index into FINISHES). */

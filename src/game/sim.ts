@@ -128,6 +128,9 @@ export class Sim {
       this.overheats = sv.overheats;
       this.playTime = sv.playTime;
       this.prestige = sv.prestige;
+      for (const k of ['overdrive', 'coolant', 'goldrush', 'nitro'] as const) this.active[k] = sv.powerups[k];
+      this.noHeatT = sv.powerups.coolant;
+      this.goldenQueued = sv.goldenQueued;
       this.beaten = sv.beaten;
       this.stats = deriveStats(this.levels, this.prestige);
       startIndex = sv.selected;
@@ -146,6 +149,8 @@ export class Sim {
       v: 1, money: Math.floor(this.money), levels: { ...this.levels }, unlocked: [...this.unlocked], selected: this.selectedIndex,
       crushed: this.crushed, earned: this.earned, overheats: this.overheats, playTime: this.playTime, volume, muted, savedAt: 0,
       prestige: this.prestige, beaten: this.beaten, music: 0.55, reducedMotion: null, lowQuality: false, hints: 0,
+      powerups: { overdrive: this.active.overdrive, coolant: this.active.coolant, goldrush: this.active.goldrush, nitro: this.active.nitro },
+      goldenQueued: this.goldenQueued || this.goldenActive,
     };
   }
 

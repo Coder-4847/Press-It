@@ -33,6 +33,7 @@ if (!webglOk()) {
     fresh: params.get('fresh') === '1',
     prewarm: !dev || params.get('prewarm') === '1',
     landing: params.get('landing') === '1' || (!dev && params.get('play') !== '1'),
+    autoQuality: !dev && params.get('hooks') !== '1',
   });
   app.start();
   if (dev) mountDevPanel(app, document.getElementById('app') as HTMLElement);

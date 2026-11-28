@@ -159,7 +159,7 @@ export class AudioEngine {
     this.beltGain = belt.gain;
     belt.gain.gain.value = 0;
     const amb = this.loopNoise(90, 0.5, 'lowpass');
-    amb.gain.gain.value = 0.05;
+    amb.gain.gain.value = 0.035;
     const hum = c.createOscillator();
     hum.frequency.value = 50;
     const hg = c.createGain();
@@ -264,9 +264,10 @@ export class AudioEngine {
     this.motorO1.frequency.setTargetAtTime(f, t, 0.06);
     this.motorO2.frequency.setTargetAtTime(f * 2.01 + (heat > 0.75 ? Math.sin(t * 25) * 6 : 0), t, 0.06);
     this.motorFilter.frequency.setTargetAtTime(300 + 500 * load + 700 * strain + 200 * moving, t, 0.08);
-    const g = locked ? 0 : 0.045 + 0.1 * moving + 0.09 * load;
+    // kept well under the crush sounds: it's a bed, not the main event (measured: was louder than most breaks)
+    const g = locked ? 0 : 0.006 + 0.016 * moving + 0.014 * load;
     this.motorGain.gain.setTargetAtTime(g, t, 0.07);
-    this.hissGain.gain.setTargetAtTime(0.06 * moving + 0.02 * load + (heat > 0.55 ? 0.04 * (heat - 0.55) : 0), t, 0.05);
+    this.hissGain.gain.setTargetAtTime(0.03 * moving + 0.012 * load + (heat > 0.55 ? 0.03 * (heat - 0.55) : 0), t, 0.05);
     this.beltGain.gain.setTargetAtTime(0.16 * belt, t, 0.08);
   }
 
@@ -286,7 +287,7 @@ export class AudioEngine {
     const interval = kind === 'clock' ? 70 : 260 - 170 * intensity;
     if (now - this.lastStrain < interval) return interval;
     this.lastStrain = now;
-    const I = Math.min(1, intensity);
+    const I = Math.min(1, intensity) * 1.5;
     switch (kind) {
       case 'can':
         this.noise(rnd(0.03, 0.07), { f0: jit(3600, 0.3), q: 1.4, gain: 0.16 * I });
@@ -426,8 +427,8 @@ export class AudioEngine {
     if (now - this.lastCoin > 600) this.coinChain = 0;
     this.lastCoin = now;
     const f = 1040 * Math.pow(1.0595, Math.min(12, this.coinChain++) + n * 0.2);
-    this.tone(f, 0.12, 'sine', 0.08);
-    this.tone(f * 2.01, 0.1, 'sine', 0.03);
+    this.tone(f, 0.12, 'sine', 0.15);
+    this.tone(f * 2.01, 0.1, 'sine', 0.06);
   }
 
   overheat() {
@@ -453,7 +454,7 @@ export class AudioEngine {
     if (now - this.lastHit < 22) return;
     if (Math.random() > 0.55) return;
     this.lastHit = now;
-    const v = Math.min(1, speed / 12);
+    const v = Math.min(1, speed / 12) * 1.4;
     switch (kind) {
       case 'shard':
       case 'dome':
@@ -485,8 +486,8 @@ export class AudioEngine {
 
   /** Soft UI click for selecting objects. */
   click() {
-    this.tone(720, 0.05, 'triangle', 0.08);
-    this.tone(1080, 0.05, 'sine', 0.04, { delay: 0.015 });
+    this.tone(720, 0.05, 'triangle', 0.13);
+    this.tone(1080, 0.05, 'sine', 0.07, { delay: 0.015 });
   }
 
   /** New object slides onto the belt. */
@@ -746,7 +747,7 @@ export class AudioEngine {
   }
   private applyMusic() {
     if (!this.ctx || !this.musicGain) return;
-    this.musicGain.gain.setTargetAtTime(this.musicLevel * 0.55 * (1 - this.musicDuck), this.ctx.currentTime, this.musicDuck > 0.5 ? 0.25 : 0.6);
+    this.musicGain.gain.setTargetAtTime(this.musicLevel * 0.3 * (1 - this.musicDuck), this.ctx.currentTime, this.musicDuck > 0.5 ? 0.25 : 0.6);
   }
   /** 0..1: close the master low-pass for slow motion. */
   setMuffle(m: number) {

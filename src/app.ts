@@ -45,6 +45,8 @@ export interface AppOpts {
   prewarm: boolean;
   /** Show the title screen first. */
   landing: boolean;
+  /** Drop to low quality automatically if the frame rate stays low. */
+  autoQuality: boolean;
 }
 
 type FinaleState = 'idle' | 'freeze' | 'slow' | 'stats';
@@ -60,7 +62,7 @@ export class App {
   debris: DebrisField;
   smoke = new ParticleSystem(520, { soft: 1 });
   sparks = new ParticleSystem(420, { additive: true, soft: 1 });
-  drops = new ParticleSystem(360, { soft: 0 });
+  drops = new ParticleSystem(360, { soft: 0.35 });
   stains = new Stains(90);
   audio = new AudioEngine();
   hud: Hud;
@@ -87,7 +89,7 @@ export class App {
   private exiting: Exiting[] = [];
   private crates: CashCrate[] = [];
   private pressSources = new Set<string>();
-  private pressing = false;
+  pressing = false;
   private time = 0;
   private acc = 0;
   private last = performance.now();
@@ -190,6 +192,8 @@ export class App {
     });
 
     this.applySettings();
+    // powerups that were running when the page was closed carry on
+    for (const p of POWERUPS) if (p.duration > 0 && this.real.active[p.id] > 0) this.hud.startChip(p.id, p.duration * this.real.stats.magnetDuration);
     if (opts.landing) this.hud.setPanel(false, true);
     this.hud.setMoney(this.real.money, 0, true);
     this.hud.setVolume(this.settings.volume);
@@ -465,10 +469,27 @@ export class App {
         this.fps = this.fpsFrames / this.fpsT;
         this.fpsFrames = 0;
         this.fpsT = 0;
+        this.checkQuality();
       }
       this.frame(real);
     };
     requestAnimationFrame(tick);
+  }
+
+  private slowWindows = 0;
+  private autoQualityDone = false;
+  /** Six half-second windows in a row under 32 fps (with the tab visible): switch to low quality once. */
+  private checkQuality() {
+    if (!this.opts.autoQuality || this.autoQualityDone || this.settings.lowQuality || document.hidden || this.paused) {
+      this.slowWindows = 0;
+      return;
+    }
+    this.slowWindows = this.fps < 32 ? this.slowWindows + 1 : 0;
+    if (this.slowWindows >= 6) {
+      this.autoQualityDone = true;
+      this.updateSettings({ lowQuality: true });
+      this.hud.toast('Switched to low quality for smoother play', 'info');
+    }
   }
 
   frame(real: number) {

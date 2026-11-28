@@ -108,7 +108,8 @@ export class Stage {
     const h = Math.max(2, this.canvas.clientHeight);
     this.width = w;
     this.height = h;
-    const pr = this.opts.low ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    // 1.5 is visually close to 2 on retina screens at ~56% of the pixels (MSAA + bloom are per pixel)
+    const pr = this.opts.low ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h, false);
     this.composer.setPixelRatio(pr);

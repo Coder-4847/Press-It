@@ -217,7 +217,7 @@ export function makeMaterials(): Mats {
       metalness: 0,
     }),
     concreteWall: new THREE.MeshStandardMaterial({
-      map: concreteTex(8, true, [78, 78, 82], [5, 2]),
+      map: concreteTex(8, true, [58, 58, 62], [5, 2]),
       bumpMap: concreteTex(8, false, [128, 128, 128], [5, 2]),
       bumpScale: 0.8,
       roughness: 0.92,
