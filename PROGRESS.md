@@ -148,3 +148,35 @@ Landing page with a live 3D press and stamped wordmark, one continuous camera mo
 
 ### Next: Phase 4 (polish and deploy)
 Play the whole game and rank what feels cheap; fix timing, lighting, materials, particles, audio mix, spacing; profile on real hardware (merge static meshes, check the finale); break it (spam input, tab switches, reload mid-powerup/finale, corrupt saves); favicon, social preview image, README; GitHub Actions deploy to Pages and verify the live URL.
+
+---
+
+## Phase 4: polish and deploy — polish DONE, deploy BLOCKED on a repo setting
+
+### 1. What looked or felt cheap (ranked), and what happened to each
+1. **Draw calls.** ~250 separate meshes (plus a shadow pass) at the start of a game, ~300 fully upgraded. → `src/render/merge.ts` merges static meshes per material across the room, press frame, plate, bin tiers, workshop, case, lever console, scanner, fan housings, plate ribs and magnet; empty debris pools are hidden. Now **70** at start, **139** fully upgraded.
+2. **Pixel cost.** devicePixelRatio up to 2 with 4× MSAA + bloom. → capped at 1.5. New: if the frame rate stays under 32 fps for 3 s (tab visible, not paused) the game switches to low quality once and says so.
+3. **Hard-edged lamp cones** (big beige triangles). → soft shader light shafts that fade with height and toward their silhouette.
+4. **The plate read as a white plank.** → darker steel with less environment reflection.
+5. **Bright patches on the back wall** where the key light leaks through gaps. → darker wall concrete.
+6. **The sound mix was never heard.** → rendered every sound through the real audio graph in an `OfflineAudioContext` and measured peak and loudness. The hydraulic motor loop was the loudest continuous sound in the game (-17 dB RMS, louder than most breaks); now about -32. Music moved under the effects; coins, clicks, strain and debris clatter raised. Nothing clips (worst peak -6 dBFS, the finale). Break sounds escalate can → meteorite → finale.
+7. **Reload mid-powerup lost it.** → active powerup timers and a queued Golden Object are saved; timer chips come back on reload.
+8. **Workshop wall lights were stark white bars; the orange poster pulled focus behind the plate.** → thinner, warmer, dimmer lights; muted poster.
+9. **Juice/oil droplets were hard dots.** → softened.
+10. **No favicon, social image or README.** → SVG favicon + PNG icons, a 1200×630 social preview taken from the real title screen, Open Graph/Twitter meta tags, a dark background before the CSS loads, README.
+
+### 2. Break it
+- 600 random actions (keys, Space down/up, card and chip clicks, mouse holds, powerups, pause toggles) interleaved with the sim: heat, money, plate, toughness, pending powerups and debris stay in range, no console errors.
+- Tab switch mid-press (visibilitychange and blur): the press releases and the plate rises.
+- Reload mid-powerup: still running with the same time left. Reload mid-finale: comes back clean (no stuck overlay or tension), Diamond still owned, break counted.
+- Corrupt saves (5 kinds) and throwing `localStorage`: from Phase 2/3, re-run, all pass.
+- 58 tests pass (2 new for powerup persistence).
+
+### 3. Deploy
+- `.github/workflows/deploy.yml`: on push to `claude/great-wozniak-1pab2d` or `main` (and manually): `npm ci`, `npm test` (unit tests + balance bot), `npm run build`, upload `dist`, deploy to Pages.
+- First run: **build job passed on GitHub** (tests, balance bot, build, configure-pages, artifact upload). **Deploy job was rejected in 2 s without a runner**, which is the `github-pages` environment refusing the branch. Live URL not verified yet.
+
+### NOT verified (be honest)
+- Live URL: blocked as above.
+- Real-GPU frame rate still unmeasured (software GL only). The draw-call and pixel cuts are real; whether that reaches 60 fps on a mid-range laptop isn't known.
+- The new mix is measured, not listened to.
