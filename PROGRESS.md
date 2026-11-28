@@ -151,7 +151,9 @@ Play the whole game and rank what feels cheap; fix timing, lighting, materials, 
 
 ---
 
-## Phase 4: polish and deploy — polish DONE, deploy BLOCKED on a repo setting
+## Phase 4: polish and deploy — DONE
+
+**Live: https://coder-4847.github.io/Press-It/**
 
 ### 1. What looked or felt cheap (ranked), and what happened to each
 1. **Draw calls.** ~250 separate meshes (plus a shadow pass) at the start of a game, ~300 fully upgraded. → `src/render/merge.ts` merges static meshes per material across the room, press frame, plate, bin tiers, workshop, case, lever console, scanner, fan housings, plate ribs and magnet; empty debris pools are hidden. Now **70** at start, **139** fully upgraded.
@@ -174,9 +176,9 @@ Play the whole game and rank what feels cheap; fix timing, lighting, materials, 
 
 ### 3. Deploy
 - `.github/workflows/deploy.yml`: on push to `claude/great-wozniak-1pab2d` or `main` (and manually): `npm ci`, `npm test` (unit tests + balance bot), `npm run build`, upload `dist`, deploy to Pages.
-- First run: **build job passed on GitHub** (tests, balance bot, build, configure-pages, artifact upload). **Deploy job was rejected in 2 s without a runner**, which is the `github-pages` environment refusing the branch. Live URL not verified yet.
+- The first two runs built fine but the deploy job was rejected by the `github-pages` environment's branch rule. The owner set deployment branches to "No restriction"; run #3 deployed (site answered 200 about 25 s later).
+- **Live URL verified in a browser:** page title, all 4 fonts, every asset and icon load (no failed requests), no console errors, the stamped title screen, Play enters the game, and (driven by the deterministic stepper on the live build) the first can is crushed and pays $5 while the next rolls in.
 
 ### NOT verified (be honest)
-- Live URL: blocked as above.
 - Real-GPU frame rate still unmeasured (software GL only). The draw-call and pixel cuts are real; whether that reaches 60 fps on a mid-range laptop isn't known.
 - The new mix is measured, not listened to.
