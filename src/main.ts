@@ -2,6 +2,9 @@ import '@fontsource/barlow-condensed/500.css';
 import '@fontsource/barlow-condensed/600.css';
 import '@fontsource/barlow-condensed/700.css';
 import '@fontsource/ibm-plex-mono/500.css';
+import '@fontsource/courier-prime/400.css';
+import '@fontsource/courier-prime/700.css';
+import '@fontsource/caveat/700.css';
 import './style.css';
 import { gsap } from 'gsap';
 import { App } from './app';
@@ -11,20 +14,19 @@ const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const hud = document.getElementById('hud') as HTMLElement;
 
-function webglOk() {
+function canvasOk() {
   try {
-    const c = document.createElement('canvas');
-    return !!(c.getContext('webgl2') || c.getContext('webgl'));
+    return !!document.createElement('canvas').getContext('2d');
   } catch {
     return false;
   }
 }
 
-if (!webglOk()) {
-  document.body.innerHTML = '<p style="color:#e9e6e0;font:600 20px sans-serif;padding:40px;text-align:center">Press It needs WebGL. Try a different browser or enable hardware acceleration.</p>';
+if (!canvasOk()) {
+  document.body.innerHTML = '<p style="color:#efe6cf;font:600 20px sans-serif;padding:40px;text-align:center">Press It needs a browser with canvas support.</p>';
 } else {
   const dev = params.get('dev') === '1';
-  // GSAP slows animations down when frames take >500 ms; in test/dev runs (software GL) keep them on the wall clock
+  // GSAP slows animations down when frames take >500 ms; in test/dev runs keep them on the wall clock
   if (dev || params.get('hooks') === '1') gsap.ticker.lagSmoothing(0);
   const app = new App(canvas, hud, {
     dev,

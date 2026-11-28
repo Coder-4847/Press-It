@@ -31,6 +31,7 @@ const ICON_SOUND = '<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7
 const ICON_MUTE = '<svg viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path d="M16 9.500l5 5M21 9.500l-5 5"/></svg>';
 const ICON_WRENCH = '<svg viewBox="0 0 24 24"><path d="M14.500 6.500a4 4 0 005.300 5.300L11 20.500a2.100 2.100 0 01-3-3l8.700-8.700"/><path d="M14.500 6.500l3 3"/></svg>';
 const ICON_GEAR = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.500M12 19v2.500M3 12h2.500M19 12h2.500M5.600 5.600l1.800 1.800M16.600 16.600l1.800 1.800M5.600 18.400l1.800-1.800M16.600 7.400l1.800-1.800"/></svg>';
+const SPECIAL = new Set<UpgradeId>(['auto', 'magnet', 'workshop']);
 const ICON_LOCK = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>';
 
 export interface HudHandlers {
@@ -85,14 +86,14 @@ export class Hud {
 
   constructor(private root: HTMLElement, private h: HudHandlers) {
     root.innerHTML = `
-      <div class="money" id="moneyBox"><span class="lbl">Cash</span><span class="val" id="money">$0</span><span class="rule"></span></div>
+      <div class="money" id="moneyBox"><span class="lbl">PETTY CASH</span><span class="val" id="money"></span><span class="sub">OBJECTS CRUSHED <b id="crushed">0</b></span></div>
       <div class="pchips" id="pchips"></div>
       <div class="topright">
         <div class="sound">
           <input class="vol" id="vol" type="range" min="0" max="1" step="0.01" value="0.7" aria-label="Volume" />
           <button class="icon-btn" id="mute" aria-label="Mute">${ICON_SOUND}</button>
         </div>
-        <button class="icon-btn wide" id="panelBtn" aria-label="Upgrades">${ICON_WRENCH}<span>UPGRADES</span></button>
+        <button class="icon-btn wide" id="panelBtn" aria-label="Requisitions">${ICON_WRENCH}<span>REQUISITIONS</span></button>
         <button class="icon-btn" id="pauseBtn" aria-label="Pause and settings">${ICON_GEAR}</button>
       </div>
       <div class="gauge" id="gauge">
@@ -106,13 +107,13 @@ export class Hud {
       <button class="hold" id="hold" aria-label="Hold to press">HOLD<small>SPACE</small></button>
       <div class="strip" id="strip"></div>
       <aside class="panel" id="panel" aria-label="Upgrades">
-        <header><h2>Upgrades</h2><button class="icon-btn small" id="panelClose" aria-label="Close upgrades">×</button></header>
+        <header><h2>REQUISITIONS</h2><button class="icon-btn small" id="panelClose" aria-label="Close requisitions">×</button></header><p class="pnote">Everything you buy gets bolted onto the machine.</p>
         <div class="cards" id="cards"></div>
       </aside>
       <div class="toast" id="toast"></div>
       <div id="orbs"></div>
       <div id="floaters"></div>`;
-    for (const id of ['moneyBox', 'money', 'mute', 'vol', 'gauge', 'track', 'fill', 'gval', 'gnote', 'banner', 'btxt', 'bsub', 'bbar', 'hint', 'hold', 'strip', 'floaters', 'panel', 'panelBtn', 'panelClose', 'cards', 'toast', 'orbs', 'pchips']) {
+    for (const id of ['moneyBox', 'money', 'crushed', 'mute', 'vol', 'gauge', 'track', 'fill', 'gval', 'gnote', 'banner', 'btxt', 'bsub', 'bbar', 'hint', 'hold', 'strip', 'floaters', 'panel', 'panelBtn', 'panelClose', 'cards', 'toast', 'orbs', 'pchips']) {
       this.el[id] = root.querySelector('#' + id)!;
     }
     this.buildStrip();
@@ -176,8 +177,11 @@ export class Hud {
   }
   /** Space the UI takes from the scene: the side panel on desktop, the strip/sheet on phones. */
   private insets(w: number): { right: number; bottom: number; top: number } {
-    if (!this.isSheet()) return { right: w, bottom: 0, top: 0 };
     const H = this.root.getBoundingClientRect().height;
+    if (!this.isSheet()) {
+      const stripTop = this.el.strip.getBoundingClientRect().top - this.root.getBoundingClientRect().top;
+      return { right: w, bottom: Math.max(0, H - stripTop) + 4, top: 58 };
+    }
     const stripTop = this.el.strip.getBoundingClientRect().top - this.root.getBoundingClientRect().top;
     const baseBottom = Math.max(0, H - stripTop) + 8;
     const top = this.el.moneyBox.getBoundingClientRect().bottom - this.root.getBoundingClientRect().top + 8;
@@ -242,14 +246,13 @@ export class Hud {
   private buildCards() {
     for (const u of UPGRADES) {
       const el = document.createElement('button');
-      el.className = 'card';
+      el.className = 'card' + (SPECIAL.has(u.id) ? ' special' : '');
       el.dataset.id = u.id;
       el.innerHTML = `
-        <div class="ctop"><span class="cname">${u.name}</span><span class="clvl num"></span></div>
-        <div class="cblurb">${u.blurb}</div>
-        <div class="pips">${Array.from({ length: u.levels }, () => '<i></i>').join('')}</div>
-        <div class="cvals num"><span class="cur"></span><span class="arrow">→</span><span class="nxt"></span></div>
-        <div class="cbuy"><span class="cost num"></span></div>`;
+        <div class="ctop"><span class="cname">${u.name}</span><span class="clvl"></span></div>
+        <div class="cblurb">${u.blurb}.</div>
+        <div class="cvals"><span class="cur"></span><span class="arrow">→</span><span class="nxt"></span></div>
+        <div class="crow"><div class="pips${u.levels > 12 ? ' many' : ''}">${Array.from({ length: u.levels }, () => '<i></i>').join('')}</div><span class="cbuy"><i class="led"></i><span class="cost"></span></span></div>`;
       const q = (s: string) => el.querySelector(s) as HTMLElement;
       this.cards.set(u.id, { el, lv: q('.clvl'), pips: Array.from(el.querySelectorAll('.pips i')) as HTMLElement[], cur: q('.cur'), nxt: q('.nxt'), arrow: q('.arrow'), cost: q('.cost'), lastLevel: -1 });
       // click to buy, hold to keep buying
@@ -333,11 +336,24 @@ export class Hud {
   }
 
   // ---------------------------------------------------------------- money
+  private moneyStr = '';
+  private renderMoney(v: number) {
+    const str = formatMoney(v);
+    if (str === this.moneyStr) return;
+    this.moneyStr = str;
+    this.el.money.innerHTML = [...str].map((c) => (/[0-9]/.test(c) ? `<i>${c}</i>` : `<u>${c}</u>`)).join('');
+    this.el.money.setAttribute('aria-label', str);
+  }
+
+  setCrushed(n: number) {
+    this.el.crushed.textContent = n.toLocaleString('en-US');
+  }
+
   setMoney(target: number, delay = 0, instant = false) {
     this.tween?.kill();
     if (instant) {
       this.moneyState.v = target;
-      this.el.money.textContent = formatMoney(target);
+      this.renderMoney(target);
       return;
     }
     this.tween = gsap.to(this.moneyState, {
@@ -345,9 +361,7 @@ export class Hud {
       duration: Math.min(1.1, 0.4 + Math.log10(Math.max(1, Math.abs(target - this.moneyState.v))) * 0.25),
       delay,
       ease: 'power2.out',
-      onUpdate: () => {
-        this.el.money.textContent = formatMoney(this.moneyState.v);
-      },
+      onUpdate: () => this.renderMoney(this.moneyState.v),
     });
   }
 

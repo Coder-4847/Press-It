@@ -88,6 +88,6 @@ export function mountDevPanel(app: App, root: HTMLElement) {
   });
   const fps = el.querySelector('#devFps') as HTMLElement;
   window.setInterval(() => {
-    fps.textContent = `${app.fps.toFixed(1)} fps · debris ${app.debris.activeCount} · ${app.sim === app.real ? 'real' : 'demo'} sim`;
+    fps.textContent = `${app.fps.toFixed(1)} fps · debris ${app.r.bits.active} · ${app.sim === app.real ? 'real' : 'demo'} sim`;
   }, 500);
 }
