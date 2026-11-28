@@ -1,0 +1,100 @@
+// Versioned, corruption-proof persistence. Falls back to memory when storage is unavailable.
+import { OBJECTS, UPGRADES } from '../config';
+import { emptyLevels, type Levels } from './upgrades';
+
+export const SAVE_KEY = 'pressit.save';
+export const SAVE_VERSION = 1;
+
+export interface SaveData {
+  v: number;
+  money: number;
+  levels: Levels;
+  unlocked: boolean[];
+  selected: number;
+  crushed: number;
+  earned: number;
+  overheats: number;
+  playTime: number;
+  volume: number;
+  muted: boolean;
+  savedAt: number;
+}
+
+export function defaultSave(): SaveData {
+  return {
+    v: SAVE_VERSION, money: 0, levels: emptyLevels(), unlocked: OBJECTS.map((_, i) => i === 0), selected: 0,
+    crushed: 0, earned: 0, overheats: 0, playTime: 0, volume: 0.7, muted: false, savedAt: 0,
+  };
+}
+
+const num = (x: unknown, lo: number, hi: number, d: number) => (typeof x === 'number' && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d);
+
+/** Validate anything that came out of storage. Never throws; bad fields fall back to defaults. */
+export function sanitize(raw: unknown): SaveData {
+  const d = defaultSave();
+  if (!raw || typeof raw !== 'object') return d;
+  const r = raw as Record<string, unknown>;
+  const lv = (r.levels && typeof r.levels === 'object' ? r.levels : {}) as Record<string, unknown>;
+  const levels = emptyLevels();
+  for (const u of UPGRADES) levels[u.id] = Math.floor(num(lv[u.id], 0, u.levels, 0));
+  const un = Array.isArray(r.unlocked) ? r.unlocked : [];
+  const unlocked = OBJECTS.map((_, i) => i === 0 || un[i] === true);
+  let selected = Math.floor(num(r.selected, 0, OBJECTS.length - 1, 0));
+  if (!unlocked[selected]) selected = 0;
+  return {
+    v: SAVE_VERSION,
+    money: Math.floor(num(r.money, 0, 1e15, 0)),
+    levels,
+    unlocked,
+    selected,
+    crushed: Math.floor(num(r.crushed, 0, 1e9, 0)),
+    earned: Math.floor(num(r.earned, 0, 1e15, 0)),
+    overheats: Math.floor(num(r.overheats, 0, 1e9, 0)),
+    playTime: num(r.playTime, 0, 1e9, 0),
+    volume: num(r.volume, 0, 1, d.volume),
+    muted: r.muted === true,
+    savedAt: num(r.savedAt, 0, 1e15, 0),
+  };
+}
+
+/** Parse a stored string; migrate old versions here when they exist. */
+export function parseSave(text: string | null): SaveData {
+  if (!text) return defaultSave();
+  try {
+    const raw = JSON.parse(text) as { v?: number };
+    // v1 is the first version; future versions migrate `raw` forward before sanitising.
+    return sanitize(raw);
+  } catch {
+    return defaultSave();
+  }
+}
+
+let memory: string | null = null;
+
+export function loadSave(): SaveData {
+  try {
+    return parseSave(localStorage.getItem(SAVE_KEY));
+  } catch {
+    return parseSave(memory);
+  }
+}
+
+export function writeSave(data: SaveData): boolean {
+  const text = JSON.stringify({ ...data, savedAt: Date.now() });
+  memory = text;
+  try {
+    localStorage.setItem(SAVE_KEY, text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearSave() {
+  memory = null;
+  try {
+    localStorage.removeItem(SAVE_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}

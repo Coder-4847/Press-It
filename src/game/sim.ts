@@ -1,38 +1,46 @@
 // Pure game simulation: plate motion, contact, damage, heat, payout, object flow.
 // No rendering or audio in here; the renderer reads state and reacts to events.
-import { CONFIG, OBJECTS, type ObjectDef } from '../config';
+import { CONFIG, ECON, OBJECTS, POWERUPS, POWERUP_RULES, type ObjectDef, type PowerupId, type UpgradeId } from '../config';
+import { defaultStats, deriveStats, emptyLevels, unlockCost, upgradeCost, type Levels, type PressStats } from './upgrades';
+import type { SaveData } from './save';
 
-export interface PressStats {
-  force: number; // multiplier on baseForce
-  lowerSpeed: number;
-  raiseSpeed: number;
-  coolMult: number; // multiplier on cooling
-  heatMult: number; // multiplier on heat gain
-  damageMult: number; // press plate
-  payoutMult: number;
-}
-
-export const defaultStats = (): PressStats => ({
-  force: 1,
-  lowerSpeed: 1,
-  raiseSpeed: 1,
-  coolMult: 1,
-  heatMult: 1,
-  damageMult: 1,
-  payoutMult: 1,
-});
+export { defaultStats };
+export type { PressStats };
 
 export type Phase = 'away' | 'rollIn' | 'ready';
 
 export type SimEvent =
-  | { type: 'spawn'; objIndex: number }
+  | { type: 'spawn'; objIndex: number; golden: boolean }
   | { type: 'discard'; objIndex: number; damage: number }
   | { type: 'impact'; speed: number; objIndex: number }
   | { type: 'stage'; stage: number; objIndex: number }
-  | { type: 'break'; objIndex: number; payout: number; risk: boolean; heat: number }
+  | { type: 'break'; objIndex: number; payout: number; risk: boolean; heat: number; golden: boolean; goldRush: boolean; finale: boolean }
+  | { type: 'reset'; objIndex: number }
   | { type: 'overheat' }
   | { type: 'cooled' }
-  | { type: 'bottom'; speed: number };
+  | { type: 'bottom'; speed: number }
+  | { type: 'purchase'; id: UpgradeId; level: number }
+  | { type: 'unlock'; objIndex: number }
+  | { type: 'binEmptied'; bonus: number }
+  | { type: 'powerupSpawn'; id: number; kind: PowerupId; ttl: number }
+  | { type: 'powerupExpire'; id: number }
+  | { type: 'powerupStart'; kind: PowerupId; duration: number }
+  | { type: 'powerupEnd'; kind: PowerupId }
+  | { type: 'cashCrate'; amount: number };
+
+export interface Pending {
+  id: number;
+  kind: PowerupId;
+  ttl: number;
+  ttl0: number;
+}
+
+export interface SimOpts {
+  save?: SaveData;
+  rng?: () => number;
+  /** Set false to disable random powerup spawning (tests, balance bots). */
+  powerups?: boolean;
+}
 
 /** Fraction of the original height remaining at damage fraction d (0..1). */
 export function heightFraction(def: ObjectDef, d: number): number {
@@ -70,22 +78,68 @@ export class Sim {
   /** How long the current 'away' phase lasts before the next object spawns. */
   awayLen: number = CONFIG.flow.spawnDelay;
   stage = 0;
+  levels: Levels = emptyLevels();
+  /** Base stats derived from upgrade levels (powerups are layered on top at update time). */
   stats: PressStats = defaultStats();
-  unlocked: boolean[] = OBJECTS.map(() => true); // Phase 2 adds real unlocking
+  unlocked: boolean[] = OBJECTS.map((_, i) => i === 0);
   time = 0;
-  /** Seconds of "no heat gain" left (Coolant powerup, Phase 2). */
+  /** Seconds of "no heat gain" left (Coolant powerup). */
   noHeatT = 0;
+
+  // ---- powerups
+  active: Record<PowerupId, number> = { overdrive: 0, coolant: 0, goldrush: 0, nitro: 0, crate: 0, golden: 0 };
+  pending: Pending[] = [];
+  goldenQueued = false;
+  goldenActive = false;
+  private spawnT = 0;
+  private nextPowerupId = 1;
+  private powerupsOn: boolean;
+  private rng: () => number;
+
+  // ---- auto press + bin
+  autoOn = true;
+  /** 0..1: how hard the lever is being pulled (player or auto), for visuals. */
+  pressAmount = 0;
+  binCount = 0;
+  private cycleEarned = 0;
 
   // run stats (finale screen, Phase 3)
   crushed = 0;
   earned = 0;
   overheats = 0;
+  playTime = 0;
 
   private events: SimEvent[] = [];
 
-  constructor(startIndex = 0) {
+  constructor(startIndex = 0, opts: SimOpts = {}) {
+    this.rng = opts.rng ?? Math.random;
+    this.powerupsOn = opts.powerups ?? true;
+    if (opts.save) {
+      const sv = opts.save;
+      this.money = sv.money;
+      this.levels = { ...sv.levels };
+      this.unlocked = [...sv.unlocked];
+      this.crushed = sv.crushed;
+      this.earned = sv.earned;
+      this.overheats = sv.overheats;
+      this.playTime = sv.playTime;
+      this.stats = deriveStats(this.levels);
+      startIndex = sv.selected;
+    }
     this.selectedIndex = startIndex;
+    this.spawnT = this.randRange(POWERUP_RULES.firstSpawnDelay[0], POWERUP_RULES.firstSpawnDelay[1]);
     this.spawn(startIndex);
+  }
+
+  private randRange(a: number, b: number) {
+    return a + (b - a) * this.rng();
+  }
+
+  toSave(volume = 0.7, muted = false): SaveData {
+    return {
+      v: 1, money: Math.floor(this.money), levels: { ...this.levels }, unlocked: [...this.unlocked], selected: this.selectedIndex,
+      crushed: this.crushed, earned: this.earned, overheats: this.overheats, playTime: this.playTime, volume, muted, savedAt: 0,
+    };
   }
 
   get def(): ObjectDef {
@@ -115,6 +169,14 @@ export class Sim {
   get overheatLocked(): boolean {
     return this.locked;
   }
+  /** 0..1 progress of the bin toward emptying. */
+  get binFill(): number {
+    return this.binCount / ECON.binBreaks;
+  }
+  /** Toughness drained per second at full pressure right now, powerups included. */
+  get forceNow(): number {
+    return CONFIG.press.baseForce * this.stats.force * this.stats.damageMult * (this.active.overdrive > 0 ? POWERUP_RULES.overdriveForce : 1);
+  }
 
   private spawn(index: number) {
     this.objIndex = index;
@@ -124,7 +186,12 @@ export class Sim {
     this.stage = 0;
     this.contact = false;
     this.contactTime = 0;
-    this.events.push({ type: 'spawn', objIndex: index });
+    this.goldenActive = false;
+    if (this.goldenQueued && !OBJECTS[index].finale) {
+      this.goldenActive = true;
+      this.goldenQueued = false;
+    }
+    this.events.push({ type: 'spawn', objIndex: index, golden: this.goldenActive });
   }
 
   /** Pick which object to crush next. An untouched current object is swapped out at once. */
@@ -139,17 +206,150 @@ export class Sim {
       this.awayLen = CONFIG.flow.discardDelay + CONFIG.flow.beltAccel;
       this.retracting = true;
       this.contact = false;
+      // a golden object is not lost by swapping: it waits for the next spawn
+      if (this.goldenActive) {
+        this.goldenActive = false;
+        this.goldenQueued = true;
+      }
     }
     return true;
   }
 
-  /** Advance by dt seconds. `pressing` is the player's (or auto-press) input. */
+  // ---------------------------------------------------------------- shop
+  upgradeCostNow(id: UpgradeId): number | null {
+    return upgradeCost(id, this.levels[id]);
+  }
+  canBuyUpgrade(id: UpgradeId): boolean {
+    const c = this.upgradeCostNow(id);
+    return c !== null && this.money >= c;
+  }
+  buyUpgrade(id: UpgradeId): boolean {
+    const c = this.upgradeCostNow(id);
+    if (c === null || this.money < c) return false;
+    this.money -= c;
+    this.levels[id]++;
+    this.stats = deriveStats(this.levels);
+    this.events.push({ type: 'purchase', id, level: this.levels[id] });
+    return true;
+  }
+  objectCost(i: number): number {
+    return unlockCost(i);
+  }
+  canUnlock(i: number): boolean {
+    return i >= 0 && i < OBJECTS.length && !this.unlocked[i] && this.money >= unlockCost(i);
+  }
+  unlockObject(i: number): boolean {
+    if (!this.canUnlock(i)) return false;
+    this.money -= unlockCost(i);
+    this.unlocked[i] = true;
+    this.events.push({ type: 'unlock', objIndex: i });
+    return true;
+  }
+
+  // ---------------------------------------------------------------- powerups
+  /** Collect a pending powerup by id. Returns false if it already expired. */
+  collect(id: number): boolean {
+    const k = this.pending.findIndex((p) => p.id === id);
+    if (k < 0) return false;
+    const { kind } = this.pending[k];
+    this.pending.splice(k, 1);
+    const def = POWERUPS.find((p) => p.id === kind)!;
+    const dur = def.duration * this.stats.magnetDuration;
+    switch (kind) {
+      case 'overdrive':
+      case 'goldrush':
+      case 'nitro':
+        this.active[kind] = dur;
+        break;
+      case 'coolant':
+        this.active.coolant = dur;
+        this.noHeatT = dur;
+        this.heat = 0;
+        if (this.locked) {
+          this.locked = false;
+          this.events.push({ type: 'cooled' });
+        }
+        break;
+      case 'crate': {
+        const amount = Math.round(this.crateBase() * POWERUP_RULES.crateMult * this.stats.payoutMult);
+        this.money += amount;
+        this.earned += amount;
+        this.events.push({ type: 'cashCrate', amount });
+        break;
+      }
+      case 'golden':
+        this.goldenQueued = true;
+        break;
+    }
+    this.events.push({ type: 'powerupStart', kind, duration: dur });
+    return true;
+  }
+
+  /** Payout the Cash Crate scales from: the current object, or the best paying unlocked one for the Diamond. */
+  private crateBase(): number {
+    if (!this.def.finale) return this.def.payout;
+    let best = 0;
+    OBJECTS.forEach((o, i) => {
+      if (this.unlocked[i] && !o.finale) best = Math.max(best, o.payout);
+    });
+    return best;
+  }
+
+  private pickPowerup(): PowerupId {
+    const total = POWERUPS.reduce((a, p) => a + p.weight, 0);
+    let r = this.rng() * total;
+    for (const p of POWERUPS) {
+      r -= p.weight;
+      if (r <= 0) return p.id;
+    }
+    return POWERUPS[0].id;
+  }
+
+  private updatePowerups(dt: number) {
+    // expire pending
+    for (let i = this.pending.length - 1; i >= 0; i--) {
+      this.pending[i].ttl -= dt;
+      if (this.pending[i].ttl <= 0) {
+        this.events.push({ type: 'powerupExpire', id: this.pending[i].id });
+        this.pending.splice(i, 1);
+      }
+    }
+    // tick effects
+    for (const k of ['overdrive', 'coolant', 'goldrush', 'nitro'] as const) {
+      if (this.active[k] > 0) {
+        this.active[k] -= dt;
+        if (this.active[k] <= 0) {
+          this.active[k] = 0;
+          this.events.push({ type: 'powerupEnd', kind: k });
+        }
+      }
+    }
+    if (this.noHeatT > 0) this.noHeatT = Math.max(0, this.noHeatT - dt);
+    // spawn
+    if (!this.powerupsOn) return;
+    this.spawnT -= dt;
+    if (this.spawnT <= 0) {
+      if (this.pending.length >= POWERUP_RULES.maxPending) {
+        this.spawnT = 3;
+      } else {
+        const ttl = POWERUP_RULES.clickWindow * this.stats.magnetDuration;
+        const p: Pending = { id: this.nextPowerupId++, kind: this.pickPowerup(), ttl, ttl0: ttl };
+        this.pending.push(p);
+        this.events.push({ type: 'powerupSpawn', id: p.id, kind: p.kind, ttl });
+        this.spawnT = this.randRange(POWERUP_RULES.minInterval, POWERUP_RULES.maxInterval) * this.stats.magnetInterval;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- tick
+  /** Advance by dt seconds. `pressing` is the player's input; auto press layers on top. */
   update(dt: number, pressing: boolean): SimEvent[] {
     const P = CONFIG.press;
     const H = CONFIG.heat;
     const F = CONFIG.flow;
     this.time += dt;
-    if (this.noHeatT > 0) this.noHeatT = Math.max(0, this.noHeatT - dt);
+    this.playTime += dt;
+    this.updatePowerups(dt);
 
     // ---- object flow
     if (this.phase === 'away') {
@@ -169,9 +369,20 @@ export class Sim {
       this.beltVel = 0;
     }
 
+    // ---- auto press (hysteresis on heat so it cycles instead of cooking the press)
+    const autoF = this.stats.autoForce;
+    if (autoF > 0) {
+      if (this.heat >= 72) this.autoOn = false;
+      else if (this.heat <= 45) this.autoOn = true;
+    }
+    const auto = autoF > 0 && !pressing && this.autoOn;
+    const frac = pressing ? 1 : auto ? autoF : 0;
+    this.pressAmount += ((frac > 0 && !this.locked && this.phase === 'ready' ? 1 : 0) - this.pressAmount) * (1 - Math.exp(-14 * dt));
+
     // ---- plate
-    const canPress = pressing && !this.locked && !this.retracting && this.phase === 'ready';
-    const target = canPress ? -P.lowerSpeed * this.stats.lowerSpeed : P.raiseSpeed * this.stats.raiseSpeed;
+    const canPress = frac > 0 && !this.locked && !this.retracting && this.phase === 'ready';
+    const speedMult = this.active.nitro > 0 ? POWERUP_RULES.nitroSpeed : 1;
+    const target = canPress ? -P.lowerSpeed * this.stats.lowerSpeed * speedMult : P.raiseSpeed * this.stats.raiseSpeed * speedMult;
     this.plateVel += (target - this.plateVel) * (1 - Math.exp(-P.velSmooth * dt));
     const prevY = this.plateY;
     this.plateY += this.plateVel * dt;
@@ -201,17 +412,24 @@ export class Sim {
     if (this.retracting && this.plateY >= P.retractTo) this.retracting = false;
 
     // ---- contact, damage, heat
-    this.contact = canPress && hasObj && this.plateY <= this.objTop + P.contactEps;
+    const hold = this.contact ? P.contactEps * 4 : P.contactEps;
+    this.contact = canPress && hasObj && this.plateY <= this.objTop + hold;
     if (this.contact) {
       this.contactTime += dt;
-      const force = P.baseForce * this.stats.force * this.stats.damageMult * this.strain;
-      this.toughnessLeft -= force * dt;
-      if (this.noHeatT <= 0) this.heat += H.perSec * this.stats.heatMult * dt;
+      this.toughnessLeft -= this.forceNow * this.strain * frac * dt;
+      if (this.noHeatT <= 0) this.heat += H.perSec * this.stats.heatMult * frac * dt;
     } else {
       this.contactTime = 0;
       this.heat -= H.coolPerSec * this.stats.coolMult * dt;
     }
     this.heat = Math.min(H.max, Math.max(0, this.heat));
+
+    // ---- the Diamond forgets everything the moment you let go
+    if (hasObj && this.def.finale && !this.contact && this.toughnessLeft < this.def.toughness) {
+      this.toughnessLeft = this.def.toughness;
+      this.stage = 0;
+      this.events.push({ type: 'reset', objIndex: this.objIndex });
+    }
 
     // ---- stages & break
     if (hasObj && this.toughnessLeft > 0) {
@@ -221,21 +439,7 @@ export class Sim {
         this.events.push({ type: 'stage', stage, objIndex: this.objIndex });
       }
     }
-    if (hasObj && this.toughnessLeft <= 0) {
-      const risk = this.heat >= H.riskZone;
-      const payout = Math.round(this.def.payout * this.stats.payoutMult * (risk ? H.riskBonus : 1));
-      this.money += payout;
-      this.earned += payout;
-      this.crushed++;
-      this.events.push({ type: 'break', objIndex: this.objIndex, payout, risk, heat: this.heat });
-      this.phase = 'away';
-      this.awayT = 0;
-      this.awayLen = F.spawnDelay;
-      this.retracting = true;
-      this.contact = false;
-      this.contactTime = 0;
-      this.stage = 0;
-    }
+    if (hasObj && this.toughnessLeft <= 0) this.breakObject();
 
     // ---- overheat
     if (!this.locked && this.heat >= H.max) {
@@ -252,5 +456,39 @@ export class Sim {
     const out = this.events;
     this.events = [];
     return out;
+  }
+
+  private breakObject() {
+    const H = CONFIG.heat;
+    const def = this.def;
+    const risk = this.heat >= H.riskZone;
+    const goldRush = this.active.goldrush > 0;
+    const golden = this.goldenActive;
+    let payout = 0;
+    if (!def.finale) {
+      payout = Math.round(def.payout * this.stats.payoutMult * (risk ? H.riskBonus : 1) * (goldRush ? POWERUP_RULES.goldRush : 1) * (golden ? POWERUP_RULES.golden : 1));
+      this.money += payout;
+      this.earned += payout;
+      this.cycleEarned += payout;
+      this.binCount++;
+    }
+    this.crushed++;
+    this.events.push({ type: 'break', objIndex: this.objIndex, payout, risk, heat: this.heat, golden, goldRush, finale: !!def.finale });
+    if (this.binCount >= ECON.binBreaks) {
+      const bonus = Math.round(this.cycleEarned * this.stats.binBonus);
+      this.money += bonus;
+      this.earned += bonus;
+      this.binCount = 0;
+      this.cycleEarned = 0;
+      this.events.push({ type: 'binEmptied', bonus });
+    }
+    this.phase = 'away';
+    this.awayT = 0;
+    this.awayLen = CONFIG.flow.spawnDelay;
+    this.retracting = true;
+    this.contact = false;
+    this.contactTime = 0;
+    this.stage = 0;
+    this.goldenActive = false;
   }
 }

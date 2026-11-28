@@ -1,63 +1,14 @@
 import * as THREE from 'three';
 import { OBJECTS, type ObjectDef, type ObjectKind } from '../config';
 import { canvasTex, rng } from './materials';
-import { Deformable, densify, latheUV, type DeformCtx, type DeformFn } from './deformable';
+import { densify, latheUV, type DeformCtx } from './deformable';
+import { Base, sstep, type CrushObject } from './objectBase';
 import { patchMaterial } from './procMat';
+import { BowlingBall, Diamond, EngineBlock, GoldBar, Meteorite, OldTV, PiggyBank, Safe } from './objects2';
 
-const sstep = THREE.MathUtils.smoothstep;
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
-export interface CrushObject {
-  group: THREE.Group;
-  def: ObjectDef;
-  /** Apply damage (0..1), current height ratio, time and press strain. */
-  update(d: number, s: number, t: number, strain: number): void;
-  /** Tint the whole object gold (Golden Object powerup, Phase 2). */
-  dispose(): void;
-}
-
 const FONT = '"Barlow Condensed", "Arial Narrow", Arial, sans-serif';
-
-// ---------------------------------------------------------------- shared base
-class Base implements CrushObject {
-  group = new THREE.Group();
-  protected def_: Deformable = new Deformable();
-  protected fn: DeformFn = () => {};
-  protected last = -1;
-  protected lastS = -1;
-  protected animated = false;
-  protected damageU: { value: number }[] = [];
-  protected jitter: THREE.Object3D[] = [];
-  protected tremble = 0.006;
-
-  constructor(public def: ObjectDef) {}
-
-  update(d: number, s: number, t: number, strain: number) {
-    for (const u of this.damageU) u.value = d;
-    if (this.animated || Math.abs(d - this.last) > 1e-4 || Math.abs(s - this.lastS) > 1e-4) {
-      this.def_.apply(this.fn, { d, s, t, strain });
-      this.last = d;
-      this.lastS = s;
-    }
-    // strain tremble: grows as the object nears breaking
-    const trem = strain * (0.15 + 0.85 * sstep(d, 0.2, 1)) * this.tremble;
-    this.group.position.z = Math.sin(t * 91) * trem * 0.4;
-    this.group.rotation.z = Math.sin(t * 77) * trem * 0.5;
-    this.afterUpdate(d, s, t, strain);
-  }
-
-  protected afterUpdate(_d: number, _s: number, _t: number, _strain: number) {}
-
-  add(mesh: THREE.Mesh, tag = 'body') {
-    this.def_.add(mesh, tag);
-    this.group.add(mesh);
-    return mesh;
-  }
-
-  dispose() {
-    this.def_.dispose();
-  }
-}
 
 // ---------------------------------------------------------------- soda can
 let canLabel: THREE.Texture | null = null;
@@ -430,16 +381,21 @@ class AlarmClock extends Base {
 export function createCrushObject(kind: ObjectKind, def?: ObjectDef): CrushObject {
   const d = def ?? OBJECTS.find((o) => o.kind === kind)!;
   switch (kind) {
-    case 'can':
-      return new SodaCan(d);
-    case 'duck':
-      return new RubberDuck(d);
-    case 'melon':
-      return new Watermelon(d);
-    case 'clock':
-      return new AlarmClock(d);
+    case 'can': return new SodaCan(d);
+    case 'duck': return new RubberDuck(d);
+    case 'melon': return new Watermelon(d);
+    case 'clock': return new AlarmClock(d);
+    case 'bowling': return new BowlingBall(d);
+    case 'tv': return new OldTV(d);
+    case 'piggy': return new PiggyBank(d);
+    case 'engine': return new EngineBlock(d);
+    case 'safe': return new Safe(d);
+    case 'gold': return new GoldBar(d);
+    case 'meteor': return new Meteorite(d);
+    case 'diamond': return new Diamond(d);
   }
 }
 
 // keep helper reachable for tests / tools
 export { clamp01 };
+export type { CrushObject };

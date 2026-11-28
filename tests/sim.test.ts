@@ -15,7 +15,8 @@ function run(sim: Sim, seconds: number, pressing: boolean | ((t: number) => bool
 
 /** Roll in and settle with no input. */
 function ready(index = 0) {
-  const sim = new Sim(index);
+  const sim = new Sim(index, { powerups: false });
+  sim.unlocked.fill(true);
   run(sim, CONFIG.flow.rollInTime + 0.2, false);
   expect(sim.phase).toBe('ready');
   return sim;
@@ -23,7 +24,7 @@ function ready(index = 0) {
 
 describe('object flow', () => {
   it('rolls the first object in and stops at the press', () => {
-    const sim = new Sim(0);
+    const sim = new Sim(0, { powerups: false });
     expect(sim.phase).toBe('rollIn');
     run(sim, CONFIG.flow.rollInTime + 0.05, false);
     expect(sim.phase).toBe('ready');
@@ -43,7 +44,7 @@ describe('object flow', () => {
   });
 
   it('cannot press while the object is still rolling in', () => {
-    const sim = new Sim(0);
+    const sim = new Sim(0, { powerups: false });
     run(sim, 1, true);
     expect(sim.plateY).toBeCloseTo(CONFIG.press.plateUpY, 3);
     expect(sim.toughnessLeft).toBe(OBJECTS[0].toughness);
@@ -113,7 +114,7 @@ describe('heat', () => {
   });
 
   it('does not heat while the plate is just moving', () => {
-    const sim = new Sim(0);
+    const sim = new Sim(0, { powerups: false });
     run(sim, 1, true);
     expect(sim.heat).toBe(0);
   });
@@ -198,7 +199,7 @@ describe('stats multipliers', () => {
 describe('impact detection', () => {
   it('emits exactly one impact per landing regardless of frame rate', () => {
     for (const hz of [30, 45, 60, 75, 90, 120, 144, 240]) {
-      const sim = new Sim(0);
+      const sim = new Sim(0, { powerups: false });
       const dt = 1 / hz;
       for (let i = 0; i < hz * 2.5; i++) sim.update(dt, false);
       let impacts = 0;

@@ -1,18 +1,20 @@
 import * as THREE from 'three';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
 import { rng } from './materials';
 
 const W = CONFIG.world;
 const D = CONFIG.debris;
 
-export type DebrisKind = 'shard' | 'plastic' | 'melon' | 'seed' | 'gear' | 'spring' | 'glass' | 'dome';
+export type DebrisKind = 'shard' | 'plastic' | 'melon' | 'seed' | 'gear' | 'spring' | 'glass' | 'dome' | 'chunk' | 'ceramic' | 'coin' | 'bolt' | 'bill';
 
 interface KindDef {
   geo: THREE.BufferGeometry;
   mat: THREE.Material;
   /** extents of the geometry along local axes (unit scale) */
   ext: [number, number, number];
+  /** light things (paper) fall slowly and flutter */
+  float?: boolean;
 }
 
 function jitterIco(detail: number, amount: number, seed: number) {
@@ -107,6 +109,13 @@ function springGeo() {
   return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), coils * 14, 0.028, 6);
 }
 
+function boltGeo() {
+  const head = new THREE.CylinderGeometry(0.3, 0.3, 0.22, 6);
+  head.translate(0, 0.39, 0);
+  const shank = new THREE.CylinderGeometry(0.14, 0.14, 0.8, 8);
+  return mergeGeometries([head, shank])!;
+}
+
 function domeGeo() {
   const g = new THREE.SphereGeometry(0.5, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2);
   return g;
@@ -136,8 +145,6 @@ interface Pool {
 export interface DebrisHooks {
   /** called when a piece hits something hard: kind, speed, world x */
   onHit?: (kind: DebrisKind, speed: number, x: number) => void;
-  /** called when the bin fill changes */
-  onBinFull?: () => void;
 }
 
 export class DebrisField {
@@ -153,7 +160,6 @@ export class DebrisField {
   private sc = new THREE.Vector3();
   private col = new THREE.Color();
   private binEmptying = false;
-  private fullFired = false;
 
   constructor() {
     const metalMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.9, roughness: 0.34, side: THREE.DoubleSide });
@@ -169,6 +175,11 @@ export class DebrisField {
         mat: new THREE.MeshPhysicalMaterial({ color: 0xdfeaf2, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.55, clearcoat: 1, side: THREE.DoubleSide, depthWrite: false }),
         ext: [0.8, 0.7, 0.08],
       },
+      chunk: { geo: jitterIco(1, 0.75, 13), mat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0.35 }), ext: [1, 1, 1] },
+      ceramic: { geo: shardGeo(23), mat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.22, metalness: 0, side: THREE.DoubleSide }), ext: [0.8, 0.7, 0.08] },
+      coin: { geo: new THREE.CylinderGeometry(0.5, 0.5, 0.1, 22), mat: new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.28 }), ext: [1, 0.2, 1] },
+      bolt: { geo: boltGeo(), mat: new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.3 }), ext: [0.6, 1, 0.6] },
+      bill: { geo: new THREE.BoxGeometry(1, 0.46, 0.012), mat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide }), ext: [1, 0.46, 0.012], float: true },
       dome: { geo: domeGeo(), mat: new THREE.MeshStandardMaterial({ color: 0xcfd3d8, metalness: 1, roughness: 0.3, side: THREE.DoubleSide }), ext: [1, 0.5, 1] },
     };
     for (const kind of Object.keys(defs) as DebrisKind[]) {
@@ -194,8 +205,13 @@ export class DebrisField {
     }
   }
 
+  private fillValue = 0;
+  /** The sim owns bin progress; the debris field only needs it to know how high the pile is. */
+  setFill(f: number) {
+    this.fillValue = Math.min(1, Math.max(0, f));
+  }
   get fill() {
-    return Math.min(1, this.binCount / W.binCapacity);
+    return this.fillValue;
   }
 
   spawn(
@@ -238,7 +254,6 @@ export class DebrisField {
   /** Bin emptied: shrink everything that sits in it. */
   emptyBin() {
     this.binEmptying = true;
-    this.fullFired = false;
     for (const P of this.pools.values()) {
       for (let i = 0; i < P.cap; i++) if (P.state[i] === 2 && P.loc[i] === 2) P.die[i] = 0.9 + Math.random() * 0.3;
     }
@@ -300,7 +315,12 @@ export class DebrisField {
         }
 
         // ---- active
-        P.v[i3 + 1] += g * dt;
+        if (P.def.float) {
+          P.v[i3 + 1] += g * 0.28 * dt;
+          const k = Math.exp(-2.4 * dt);
+          P.v[i3] *= k; P.v[i3 + 1] *= k; P.v[i3 + 2] *= k;
+          P.w[i3] += (Math.random() - 0.5) * 18 * dt;
+        } else P.v[i3 + 1] += g * dt;
         P.p[i3] += P.v[i3] * dt;
         P.p[i3 + 1] += P.v[i3 + 1] * dt;
         P.p[i3 + 2] += P.v[i3 + 2] * dt;
@@ -378,10 +398,7 @@ export class DebrisField {
             P.v[i3] = P.v[i3 + 1] = P.v[i3 + 2] = 0;
             if (loc === 2) {
               this.binCount++;
-              if (this.binCount >= W.binCapacity && !this.binEmptying && !this.fullFired) {
-                this.fullFired = true;
-                this.hooks.onBinFull?.();
-              }
+
             }
           }
         }

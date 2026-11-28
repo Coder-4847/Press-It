@@ -25,7 +25,9 @@ if (!webglOk()) {
   const app = new App(canvas, hud, {
     dev,
     low: params.get('q') === 'low',
-    startObject: parseInt(params.get('obj') ?? '0', 10) || 0,
+    startObject: params.has('obj') && dev ? Math.max(0, parseInt(params.get('obj') ?? '0', 10) || 0) : null,
+    fresh: params.get('fresh') === '1',
+    prewarm: !dev || params.get('prewarm') === '1',
   });
   app.start();
   if (dev || params.get('hooks') === '1') (window as unknown as { __press: App }).__press = app;

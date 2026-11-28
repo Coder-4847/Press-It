@@ -292,6 +292,43 @@ export class AudioEngine {
         this.bellRing(0.1 + 0.06 * I);
         if (Math.random() < 0.35) this.noise(0.05, { f0: jit(4200, 0.3), q: 2, gain: 0.08 * I });
         break;
+      case 'bowling':
+        this.noise(rnd(0.05, 0.12), { f0: jit(2200, 0.3), q: 2, gain: 0.14 * I });
+        this.tone(jit(150 - 30 * progress), 0.2, 'sine', 0.14 * I, { slide: 0.8 });
+        break;
+      case 'tv':
+        this.tone(jit(120 + 160 * progress), 0.12, 'sawtooth', 0.06 * I, { vib: [50, 20] });
+        this.noise(0.08, { type: 'highpass', f0: 4200, gain: 0.07 * I });
+        if (Math.random() < 0.4) this.noise(0.04, { f0: jit(3000, 0.3), q: 2, gain: 0.16 * I });
+        break;
+      case 'piggy':
+        this.tone(jit(1800 + 900 * progress, 0.2), 0.07, 'triangle', 0.07 * I, { slide: 1.2 });
+        this.noise(rnd(0.03, 0.07), { f0: jit(3200, 0.3), q: 1.8, gain: 0.13 * I });
+        break;
+      case 'engine':
+        this.tone(jit(78 - 10 * progress), 0.28, 'sawtooth', 0.09 * I, { slide: 0.8 });
+        this.noise(0.18, { type: 'lowpass', f0: 600, f1: 150, gain: 0.16 * I });
+        if (Math.random() < 0.3) this.tone(jit(1400), 0.08, 'sine', 0.07 * I, { slide: 0.6 });
+        break;
+      case 'safe':
+        this.tone(jit(62), 0.3, 'sine', 0.2 * I, { slide: 0.85 });
+        this.noise(0.2, { type: 'lowpass', f0: 380, f1: 120, gain: 0.18 * I });
+        if (Math.random() < 0.35) this.tone(jit(700), 0.12, 'triangle', 0.06 * I, { slide: 0.7 });
+        break;
+      case 'gold':
+        this.tone(jit(900 + 500 * progress), 0.2, 'sine', 0.09 * I, { slide: 1.15, vib: [9, 25] });
+        this.noise(0.08, { f0: jit(5200, 0.2), q: 1.2, gain: 0.05 * I });
+        break;
+      case 'meteor':
+        this.noise(0.22, { type: 'lowpass', f0: 240, f1: 90, gain: 0.26 * I, q: 1.2 });
+        if (Math.random() < 0.3 + 0.5 * progress) this.noise(0.04, { f0: jit(3400, 0.3), q: 2.5, gain: 0.18 * I });
+        this.tone(jit(50 + 30 * progress), 0.25, 'sine', 0.14 * I);
+        break;
+      case 'diamond':
+        this.tone(1700 + 2600 * progress, 0.26, 'sine', 0.1 * I, { vib: [7 + 12 * progress, 30] });
+        this.tone((1700 + 2600 * progress) * 1.5, 0.2, 'sine', 0.04 * I);
+        if (Math.random() < 0.4) this.noise(0.03, { f0: jit(7000, 0.2), q: 3, gain: 0.07 * I });
+        break;
     }
     return interval;
   }
@@ -312,6 +349,16 @@ export class AudioEngine {
     if (kind === 'melon') this.noise(0.18, { type: 'lowpass', f0: 900, f1: 200, gain: 0.25 * k });
     if (kind === 'clock') this.tone(jit(3200), 0.12, 'sine', 0.08 * k, { slide: 0.8 });
     if (kind === 'duck') this.tone(jit(1400), 0.12, 'sine', 0.1 * k, { slide: 1.5, vib: [30, 60] });
+    if (kind === 'tv') this.tone(jit(2800), 0.18, 'sawtooth', 0.07 * k, { slide: 0.3 });
+    if (kind === 'piggy') this.tone(jit(3600), 0.1, 'triangle', 0.09 * k, { slide: 0.7 });
+    if (kind === 'engine') this.tone(jit(220), 0.25, 'triangle', 0.14 * k, { slide: 0.5 });
+    if (kind === 'safe') this.noise(0.25, { type: 'lowpass', f0: 500, f1: 110, gain: 0.3 * k });
+    if (kind === 'meteor') this.noise(0.3, { type: 'lowpass', f0: 1200, f1: 120, gain: 0.3 * k });
+    if (kind === 'diamond') {
+      this.tone(jit(2400 + stage * 500), 0.6, 'sine', 0.09 * k);
+      this.tone(jit(3600 + stage * 700), 0.5, 'sine', 0.05 * k, { delay: 0.04 });
+    }
+    if (kind === 'bowling') this.noise(0.12, { f0: jit(2800, 0.2), q: 2.5, gain: 0.2 * k });
   }
 
   breakSound(kind: ObjectKind, risk: boolean) {
@@ -349,6 +396,7 @@ export class AudioEngine {
         this.bellRing(0.2);
         break;
     }
+    this.breakExtra(kind);
     if (risk) {
       this.tone(880, 0.18, 'sine', 0.12, { delay: 0.12 });
       this.tone(1318, 0.3, 'sine', 0.12, { delay: 0.22 });
@@ -427,5 +475,231 @@ export class AudioEngine {
   /** New object slides onto the belt. */
   rollIn() {
     this.noise(0.5, { type: 'lowpass', f0: 600, f1: 180, gain: 0.08 });
+  }
+
+  private glassShatter(n: number, gain = 0.07) {
+    for (let i = 0; i < n; i++) this.tone(rnd(3200, 9500), rnd(0.05, 0.22), 'sine', rnd(0.03, gain), { delay: rnd(0, 0.45) });
+    this.noise(0.35, { type: 'highpass', f0: 5200, gain: 0.28 });
+  }
+
+  private coinShower(n: number, span: number) {
+    for (let i = 0; i < n; i++) {
+      const f = rnd(1900, 4400);
+      this.tone(f, 0.11, 'sine', rnd(0.03, 0.07), { delay: rnd(0, span) });
+      this.tone(f * 1.5, 0.08, 'sine', 0.02, { delay: rnd(0, span) });
+    }
+  }
+
+  /** Break layers for the objects added in Phase 2. */
+  private breakExtra(kind: ObjectKind) {
+    switch (kind) {
+      case 'bowling':
+        this.tone(jit(88), 0.35, 'sine', 0.7, { slide: 0.4 });
+        this.noise(0.3, { type: 'lowpass', f0: 2400, f1: 200, gain: 0.5 });
+        this.noise(0.08, { f0: 3200, q: 1.5, gain: 0.4 });
+        for (let i = 0; i < 12; i++) this.tone(rnd(1800, 5200), 0.08, 'triangle', rnd(0.03, 0.08), { delay: 0.05 + i * rnd(0.02, 0.05) });
+        break;
+      case 'tv':
+        this.tone(jit(190), 0.28, 'sine', 0.55, { slide: 0.3 });
+        this.noise(0.25, { type: 'lowpass', f0: 2000, f1: 240, gain: 0.45 });
+        this.tone(3200, 0.28, 'sawtooth', 0.12, { slide: 0.06, delay: 0.02 });
+        this.glassShatter(30);
+        for (let i = 0; i < 9; i++) this.noise(0.04, { f0: rnd(2500, 6000), q: 2, gain: rnd(0.1, 0.22), delay: 0.1 + i * rnd(0.03, 0.08) });
+        break;
+      case 'piggy':
+        this.tone(jit(300), 0.2, 'sine', 0.45, { slide: 0.4 });
+        this.noise(0.3, { f0: 2400, f1: 6500, q: 0.9, gain: 0.38 });
+        for (let i = 0; i < 10; i++) this.tone(rnd(1500, 3400), 0.1, 'triangle', rnd(0.04, 0.09), { delay: i * rnd(0.01, 0.04) });
+        this.coinShower(26, 0.95);
+        break;
+      case 'engine':
+        this.tone(jit(66), 0.5, 'sawtooth', 0.35, { slide: 0.5 });
+        this.noise(0.45, { type: 'lowpass', f0: 1600, f1: 140, gain: 0.55 });
+        for (let i = 0; i < 9; i++) this.tone(rnd(1100, 2300), 0.16, 'sine', rnd(0.06, 0.12), { slide: 0.85, delay: 0.03 + i * rnd(0.025, 0.06) });
+        this.noise(0.6, { type: 'highpass', f0: 4400, f1: 2200, gain: 0.16, delay: 0.1 });
+        break;
+      case 'safe':
+        this.tone(jit(58), 0.6, 'sine', 0.85, { slide: 0.45 });
+        this.noise(0.5, { type: 'lowpass', f0: 1100, f1: 90, gain: 0.55 });
+        this.tone(jit(410), 0.5, 'triangle', 0.16, { slide: 0.96, delay: 0.04 });
+        this.tone(jit(615), 0.4, 'triangle', 0.1, { slide: 0.96, delay: 0.04 });
+        this.noise(0.9, { type: 'highpass', f0: 5000, gain: 0.07, attack: 0.1, delay: 0.1 });
+        break;
+      case 'gold':
+        this.tone(jit(95), 0.4, 'sine', 0.55, { slide: 0.5 });
+        this.noise(0.25, { type: 'lowpass', f0: 1500, f1: 200, gain: 0.35 });
+        this.noise(0.8, { type: 'highpass', f0: 7000, gain: 0.12, attack: 0.04 });
+        [1568, 2093, 2637, 3136].forEach((f, i) => this.tone(f, 0.5, 'sine', 0.07, { delay: 0.08 + i * 0.07 }));
+        break;
+      case 'meteor':
+        this.tone(jit(52), 0.9, 'sine', 0.95, { slide: 0.4 });
+        this.noise(0.9, { type: 'lowpass', f0: 3200, f1: 90, gain: 0.7, q: 0.5 });
+        this.noise(0.15, { f0: 2800, q: 1.1, gain: 0.45 });
+        for (let i = 0; i < 12; i++) this.noise(rnd(0.03, 0.08), { f0: rnd(2500, 6500), q: 2, gain: rnd(0.1, 0.25), delay: 0.1 + i * rnd(0.04, 0.09) });
+        this.noise(1.1, { type: 'highpass', f0: 5000, f1: 9000, gain: 0.1, attack: 0.15, delay: 0.1 });
+        break;
+      case 'diamond':
+        this.glassShatter(40, 0.1);
+        this.tone(jit(48), 1.2, 'sine', 0.7, { slide: 0.5 });
+        [2093, 2637, 3136, 4186].forEach((f, i) => this.tone(f, 1.4, 'sine', 0.1, { delay: i * 0.05 }));
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ---------------------------------------------------------------- shop + powerups
+  /** Upgrade bought: a ratchet clunk and a bright ting that climbs with the level. */
+  purchase(level: number, max: number) {
+    const k = level / max;
+    this.tone(jit(180), 0.12, 'square', 0.1, { slide: 0.5 });
+    this.noise(0.06, { f0: 2400, q: 1.6, gain: 0.2 });
+    const f = 620 * Math.pow(2, k * 1.4);
+    this.tone(f, 0.28, 'sine', 0.13, { delay: 0.06 });
+    this.tone(f * 1.5, 0.22, 'sine', 0.07, { delay: 0.09 });
+    if (level === max) [1046, 1318, 1568, 2093].forEach((g, i) => this.tone(g, 0.5, 'sine', 0.09, { delay: 0.12 + i * 0.07 }));
+  }
+
+  unlockObject() {
+    this.tone(jit(150), 0.2, 'square', 0.14, { slide: 0.4 });
+    this.noise(0.1, { f0: 1800, q: 1.4, gain: 0.3 });
+    [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.35, 'triangle', 0.1, { delay: 0.1 + i * 0.07 }));
+  }
+
+  powerupAppear() {
+    this.tone(1175, 0.2, 'sine', 0.06);
+    this.tone(1568, 0.3, 'sine', 0.06, { delay: 0.09 });
+  }
+
+  powerupStart(kind: string) {
+    switch (kind) {
+      case 'overdrive':
+        this.tone(90, 0.55, 'sawtooth', 0.16, { slide: 9 });
+        this.noise(0.3, { type: 'highpass', f0: 2000, f1: 7000, gain: 0.2 });
+        this.tone(2400, 0.2, 'square', 0.05, { delay: 0.35 });
+        break;
+      case 'coolant':
+        [2093, 3136, 4186].forEach((f, i) => this.tone(f, 0.7, 'sine', 0.08, { delay: i * 0.06 }));
+        this.noise(0.9, { type: 'highpass', f0: 5200, gain: 0.2, attack: 0.05 });
+        break;
+      case 'goldrush':
+        this.coinShower(14, 0.55);
+        this.tone(988, 0.3, 'triangle', 0.09);
+        this.tone(1318, 0.4, 'triangle', 0.09, { delay: 0.1 });
+        break;
+      case 'nitro':
+        this.noise(0.5, { f0: 300, f1: 3600, q: 0.8, gain: 0.35, attack: 0.1 });
+        this.tone(160, 0.6, 'sawtooth', 0.1, { slide: 5 });
+        break;
+      case 'crate':
+        this.tone(jit(880), 0.2, 'triangle', 0.12);
+        this.tone(jit(1318), 0.3, 'triangle', 0.12, { delay: 0.08 });
+        break;
+      case 'golden':
+        this.goldenAppear();
+        break;
+    }
+  }
+
+  powerupEnd(_kind: string) {
+    this.tone(660, 0.25, 'sine', 0.07, { slide: 0.6 });
+    this.tone(440, 0.3, 'sine', 0.06, { slide: 0.6, delay: 0.1 });
+  }
+
+  goldenAppear() {
+    [1319, 1760, 2349, 3136, 3951].forEach((f, i) => this.tone(f, 0.55, 'sine', 0.07, { delay: i * 0.07 }));
+    this.noise(0.6, { type: 'highpass', f0: 7000, gain: 0.08, attack: 0.05 });
+  }
+  goldenBreak() {
+    this.coinShower(22, 0.9);
+    [1046, 1568, 2093].forEach((f, i) => this.tone(f, 0.6, 'sine', 0.1, { delay: 0.05 + i * 0.08 }));
+  }
+
+  crateLand() {
+    this.tone(jit(85), 0.35, 'sine', 0.6, { slide: 0.4 });
+    this.noise(0.18, { type: 'lowpass', f0: 1100, f1: 150, gain: 0.45 });
+    this.tone(jit(420), 0.18, 'triangle', 0.08, { slide: 0.8 });
+  }
+  crateOpen() {
+    this.noise(0.12, { f0: 1600, q: 1.3, gain: 0.3 });
+    this.tone(jit(300), 0.2, 'triangle', 0.14, { slide: 2.2 });
+    this.noise(0.6, { type: 'highpass', f0: 4800, gain: 0.1, attack: 0.04, delay: 0.05 });
+  }
+
+  diamondReset() {
+    this.tone(440, 0.4, 'sine', 0.12, { slide: 0.5 });
+    this.tone(466, 0.4, 'sine', 0.08, { slide: 0.5 });
+    this.noise(0.4, { type: 'lowpass', f0: 1200, f1: 200, gain: 0.15 });
+  }
+
+  // ---------------------------------------------------------------- sustained powerup hums
+  private hum: { over: GainNode; nitro: GainNode; cool: GainNode } | null = null;
+  setPowerHums(over: boolean, nitro: boolean, cool: boolean) {
+    const c = this.ctx;
+    if (!c) return;
+    if (!this.hum) {
+      const mk = (build: (out: GainNode) => void) => {
+        const g = c.createGain();
+        g.gain.value = 0;
+        g.connect(this.sfx);
+        build(g);
+        return g;
+      };
+      const over0 = mk((g) => {
+        const o = c.createOscillator();
+        o.type = 'sawtooth';
+        o.frequency.value = 110;
+        const o2 = c.createOscillator();
+        o2.type = 'square';
+        o2.frequency.value = 223;
+        const f = c.createBiquadFilter();
+        f.type = 'lowpass';
+        f.frequency.value = 900;
+        const lfo = c.createOscillator();
+        lfo.frequency.value = 7;
+        const lg = c.createGain();
+        lg.gain.value = 18;
+        lfo.connect(lg).connect(o.frequency);
+        o.connect(f);
+        o2.connect(f);
+        f.connect(g);
+        o.start();
+        o2.start();
+        lfo.start();
+      });
+      const nitro0 = mk((g) => {
+        const src = c.createBufferSource();
+        src.buffer = this.noiseBuf;
+        src.loop = true;
+        const f = c.createBiquadFilter();
+        f.type = 'bandpass';
+        f.frequency.value = 1800;
+        f.Q.value = 0.7;
+        const o = c.createOscillator();
+        o.type = 'sine';
+        o.frequency.value = 330;
+        const og = c.createGain();
+        og.gain.value = 0.35;
+        src.connect(f).connect(g);
+        o.connect(og).connect(g);
+        src.start();
+        o.start();
+      });
+      const cool0 = mk((g) => {
+        const src = c.createBufferSource();
+        src.buffer = this.noiseBuf;
+        src.loop = true;
+        const f = c.createBiquadFilter();
+        f.type = 'highpass';
+        f.frequency.value = 6200;
+        src.connect(f).connect(g);
+        src.start();
+      });
+      this.hum = { over: over0, nitro: nitro0, cool: cool0 };
+    }
+    const t = c.currentTime;
+    this.hum.over.gain.setTargetAtTime(over ? 0.05 : 0, t, 0.15);
+    this.hum.nitro.gain.setTargetAtTime(nitro ? 0.06 : 0, t, 0.15);
+    this.hum.cool.gain.setTargetAtTime(cool ? 0.035 : 0, t, 0.25);
   }
 }

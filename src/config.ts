@@ -1,6 +1,6 @@
 // All tuning numbers live here. Game logic reads from this file; rendering reads from it too.
 
-export type ObjectKind = 'can' | 'duck' | 'melon' | 'clock';
+export type ObjectKind = 'can' | 'duck' | 'melon' | 'clock' | 'bowling' | 'tv' | 'piggy' | 'engine' | 'safe' | 'gold' | 'meteor' | 'diamond';
 
 export interface ObjectDef {
   id: number;
@@ -9,7 +9,7 @@ export interface ObjectDef {
   toughness: number;
   payout: number;
   unlockCost: number;
-  /** Height in world units when undamaged. */
+  /** Height in world units when undamaged (before CONFIG.objectScale). */
   height: number;
   /** Fraction of height left when fully crushed (0..1). */
   minCrush: number;
@@ -18,14 +18,123 @@ export interface ObjectDef {
   impactShake: number;
   /** Hit-stop on break, milliseconds. */
   hitStopMs: number;
+  /** Finale object: damage resets if released or overheated. */
+  finale?: boolean;
 }
 
+const o = (
+  id: number, kind: ObjectKind, name: string, toughness: number, payout: number, unlockCost: number,
+  height: number, minCrush: number, shake: number, impactShake: number, hitStopMs: number, finale = false,
+): ObjectDef => ({ id, kind, name, toughness, payout, unlockCost, height, minCrush, shake, impactShake, hitStopMs, finale });
+
 export const OBJECTS: ObjectDef[] = [
-  { id: 1, kind: 'can', name: 'Soda can', toughness: 10, payout: 5, unlockCost: 0, height: 1.25, minCrush: 0.16, shake: 0.28, impactShake: 0.08, hitStopMs: 45 },
-  { id: 2, kind: 'duck', name: 'Rubber duck', toughness: 30, payout: 14, unlockCost: 60, height: 1.2, minCrush: 0.14, shake: 0.38, impactShake: 0.1, hitStopMs: 60 },
-  { id: 3, kind: 'melon', name: 'Watermelon', toughness: 80, payout: 35, unlockCost: 250, height: 1.7, minCrush: 0.12, shake: 0.75, impactShake: 0.16, hitStopMs: 100 },
-  { id: 4, kind: 'clock', name: 'Alarm clock', toughness: 200, payout: 85, unlockCost: 900, height: 1.7, minCrush: 0.2, shake: 0.62, impactShake: 0.14, hitStopMs: 85 },
+  o(1, 'can', 'Soda can', 10, 5, 0, 1.25, 0.16, 0.28, 0.08, 45),
+  o(2, 'duck', 'Rubber duck', 30, 14, 60, 1.2, 0.14, 0.38, 0.1, 60),
+  o(3, 'melon', 'Watermelon', 80, 35, 250, 1.7, 0.12, 0.75, 0.16, 100),
+  o(4, 'clock', 'Alarm clock', 200, 85, 900, 1.7, 0.2, 0.62, 0.14, 85),
+  o(5, 'bowling', 'Bowling ball', 500, 210, 3000, 1.3, 0.62, 0.7, 0.2, 110),
+  o(6, 'tv', 'Old TV', 1200, 500, 9000, 1.45, 0.3, 0.8, 0.2, 110),
+  o(7, 'piggy', 'Piggy bank', 2800, 1200, 25000, 1.3, 0.3, 0.8, 0.2, 120),
+  o(8, 'engine', 'Engine block', 6500, 2800, 70000, 1.4, 0.4, 0.95, 0.28, 130),
+  o(9, 'safe', 'Safe', 15000, 6500, 180000, 1.5, 0.4, 1.0, 0.3, 140),
+  o(10, 'gold', 'Gold bar', 34000, 15000, 450000, 0.9, 0.06, 0.9, 0.3, 120),
+  o(11, 'meteor', 'Meteorite', 75000, 34000, 1100000, 1.4, 0.5, 1.1, 0.35, 150),
+  // The Diamond: payout is the finale (Phase 3), not money. Plain break burst until then.
+  o(12, 'diamond', 'The Diamond', 100000, 0, 3000000, 1.2, 0.7, 1.2, 0.35, 450, true),
 ];
+
+// ---------------------------------------------------------------- upgrades
+export type UpgradeId = 'force' | 'speed' | 'cooling' | 'plate' | 'appraiser' | 'bin' | 'auto' | 'magnet' | 'workshop';
+
+export interface UpgradeDef {
+  id: UpgradeId;
+  name: string;
+  blurb: string;
+  levels: number;
+  /** cost of the next level = base * growth^currentLevel */
+  base: number;
+  growth: number;
+}
+
+export const UPGRADES: UpgradeDef[] = [
+  { id: 'force', name: 'Hydraulic Force', blurb: 'Crush harder', levels: 25, base: 25, growth: 1.45 },
+  { id: 'speed', name: 'Piston Speed', blurb: 'Faster lower and raise', levels: 10, base: 40, growth: 1.7 },
+  { id: 'cooling', name: 'Cooling Fan', blurb: 'Cools faster, runs cooler', levels: 10, base: 80, growth: 1.75 },
+  { id: 'plate', name: 'Press Plate', blurb: 'More damage per squeeze', levels: 8, base: 150, growth: 2.0 },
+  { id: 'appraiser', name: 'Value Appraiser', blurb: 'Higher payouts', levels: 15, base: 100, growth: 1.65 },
+  { id: 'bin', name: 'Collection Bin', blurb: 'Bonus when the bin empties', levels: 8, base: 120, growth: 1.8 },
+  { id: 'auto', name: 'Auto Press', blurb: 'Presses by itself', levels: 5, base: 2000, growth: 3.0 },
+  { id: 'magnet', name: 'Lucky Magnet', blurb: 'More, longer powerups', levels: 6, base: 500, growth: 2.2 },
+  { id: 'workshop', name: 'Workshop', blurb: 'Nicer shop, +5% payout', levels: 5, base: 1000, growth: 4.0 },
+];
+
+/** Per-level effect sizes. */
+export const UPGRADE_FX = {
+  forcePerLevel: 1.35, // multiplicative
+  speedPerLevel: 0.18, // additive on 1
+  coolPerLevel: 0.15, // additive on 1 (cool rate)
+  heatPerLevel: 0.05, // heat gained reduced by this per level
+  platePerLevel: 0.08,
+  appraiserPerLevel: 0.12,
+  binPerLevel: 0.1, // fraction of the cycle's earnings paid as bonus
+  autoForce: [0.2, 0.3, 0.4, 0.5, 0.6], // fraction of full force by level 1..5
+  magnetFreqPerLevel: 0.1, // spawn interval shrinks by this per level
+  magnetDurPerLevel: 0.12, // powerup duration and click window grow by this per level
+  workshopPerLevel: 0.05,
+};
+
+// ---------------------------------------------------------------- powerups
+export type PowerupId = 'overdrive' | 'coolant' | 'goldrush' | 'nitro' | 'crate' | 'golden';
+
+export interface PowerupDef {
+  id: PowerupId;
+  name: string;
+  blurb: string;
+  /** seconds the effect lasts (0 = instant) */
+  duration: number;
+  weight: number;
+}
+
+export const POWERUPS: PowerupDef[] = [
+  { id: 'overdrive', name: 'Overdrive', blurb: '3× force', duration: 10, weight: 1 },
+  { id: 'coolant', name: 'Coolant', blurb: 'No heat', duration: 12, weight: 1 },
+  { id: 'goldrush', name: 'Gold Rush', blurb: '2× payout', duration: 15, weight: 1 },
+  { id: 'nitro', name: 'Nitro Pistons', blurb: '3× speed', duration: 10, weight: 1 },
+  { id: 'crate', name: 'Cash Crate', blurb: 'Instant cash', duration: 0, weight: 1 },
+  { id: 'golden', name: 'Golden Object', blurb: 'Next pays 10×', duration: 0, weight: 0.3 },
+];
+
+export const POWERUP_RULES = {
+  minInterval: 25,
+  maxInterval: 60,
+  clickWindow: 6,
+  maxPending: 2,
+  overdriveForce: 3,
+  nitroSpeed: 3,
+  goldRush: 2,
+  golden: 10,
+  /** Cash Crate pays this many times the current object's payout. */
+  crateMult: 8,
+  firstSpawnDelay: [18, 30] as [number, number],
+};
+
+// ---------------------------------------------------------------- economy tuning knobs
+export const ECON = {
+  /** Global multipliers applied on top of the tables above, for balance tuning. */
+  upgradeCostMult: 1,
+  unlockCostMult: 1,
+  payoutMult: 1,
+  /**
+   * Costs at or below `costKnee` are exactly the table values (so the first upgrade stays
+   * cheap); above it they are stretched by (cost/knee)^costExp to lengthen the mid and late game.
+   */
+  costKnee: 300,
+  /** Stretch exponents above the knee, per kind of purchase. */
+  upgradeExp: 1.0,
+  unlockExp: 0.1,
+  /** The bin empties every N crushed objects. */
+  binBreaks: 8,
+};
 
 export const CONFIG = {
   /** World-space scale applied to every crushable object (models are authored ~1.2 tall). */
@@ -76,11 +185,10 @@ export const CONFIG = {
     binHalfD: 1.2,
     binFloorY: -1.75,
     binRimY: -0.25,
-    binCapacity: 170, // debris landing in the bin before it auto-empties
-    gravity: -24,
+        gravity: -24,
   },
   debris: {
-    caps: { shard: 150, plastic: 70, melon: 80, seed: 90, gear: 20, spring: 14, glass: 70, dome: 10 },
+    caps: { shard: 160, plastic: 70, melon: 80, seed: 90, gear: 20, spring: 14, glass: 70, dome: 10, chunk: 90, ceramic: 80, coin: 80, bolt: 24, bill: 60 },
     sleepSpeed: 0.35,
     restitution: 0.36,
     friction: 0.82,

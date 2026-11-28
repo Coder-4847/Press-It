@@ -89,6 +89,10 @@ export class Stage {
     this.resize();
   }
 
+  /** Width (px) of UI covering the right side of the canvas; the scene re-centres in what's left. */
+  private panelPx = 0;
+  private pointScale = 600;
+
   resize() {
     const w = Math.max(2, this.canvas.clientWidth);
     const h = Math.max(2, this.canvas.clientHeight);
@@ -100,15 +104,31 @@ export class Stage {
     this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
     this.camera.aspect = w / h;
-    // fit the framed region on both axes
+    const tan = Math.tan(THREE.MathUtils.degToRad(CONFIG.camera.fov) / 2);
+    this.pointScale = (h * pr) / (2 * tan);
+    this.updateCamera();
+  }
+
+  /** Cheap: reframe without touching render targets (safe to call every frame while animating). */
+  setPanelOffset(px: number) {
+    if (Math.abs(px - this.panelPx) < 0.01) return;
+    this.panelPx = px;
+    this.updateCamera();
+  }
+
+  private updateCamera() {
+    const w = this.width;
+    const h = this.height;
     const C = CONFIG.camera;
-    const vfov = THREE.MathUtils.degToRad(C.fov);
-    const tan = Math.tan(vfov / 2);
+    const tan = Math.tan(THREE.MathUtils.degToRad(C.fov) / 2);
+    // fit the framed region into the part of the screen the UI leaves free
+    const freeW = Math.max(120, w - this.panelPx);
+    const fitAspect = freeW / h;
     const distH = C.fitHeight / 2 / tan;
-    const portrait = this.camera.aspect < 0.9;
+    const portrait = fitAspect < 0.9;
     const fitW = portrait ? C.portraitWidth : C.fitWidth;
     const cx = portrait ? C.portraitCenterX : C.centerX;
-    const distW = fitW / 2 / (tan * this.camera.aspect);
+    const distW = fitW / 2 / (tan * fitAspect);
     const dist = Math.max(distH, distW);
     const pitch = THREE.MathUtils.degToRad(C.pitchDeg);
     const cy = C.centerY + C.yShift;
@@ -116,10 +136,11 @@ export class Stage {
     this.baseCam.set(cx, cy + Math.sin(pitch) * dist, Math.cos(pitch) * dist);
     this.camera.position.copy(this.baseCam);
     this.camera.lookAt(this.look);
+    if (this.panelPx > 0.5) this.camera.setViewOffset(w, h, this.panelPx / 2, 0, w, h);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     (this.grade.uniforms.uAspect as { value: number }).value = this.camera.aspect;
-    // point sprite scale: pixels per world-unit at distance 1
-    this.onResize((h * pr) / (2 * tan));
+    this.onResize(this.pointScale);
   }
 
   /** Add camera trauma (0..1). Shake amplitude goes with trauma squared. */

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { canvasTex, rng, type Mats } from './materials';
+import type { Levels } from '../game/upgrades';
 
 const W = CONFIG.world;
 
@@ -29,13 +30,24 @@ export class World {
   private bin = new THREE.Group();
   private binShake = 0;
   private lampCones: THREE.Mesh[] = [];
+  private binTiers = [new THREE.Group(), new THREE.Group(), new THREE.Group()];
+  private workshop: THREE.Group[] = [];
+  private magnet = new THREE.Group();
+  private magnetCoils = new THREE.Group();
+  private magnetGlow: THREE.MeshStandardMaterial;
+  private magnetPulse = 0;
+  private neon: THREE.MeshBasicMaterial | null = null;
+  private levels: Levels | null = null;
 
   constructor(private mats: Mats) {
     this.beltTex = mats.beltTex;
+    this.magnetGlow = new THREE.MeshStandardMaterial({ color: 0x1a0c04, emissive: 0xff7a1a, emissiveIntensity: 0.4, roughness: 0.4, metalness: 0.6 });
     this.buildRoom();
     this.buildBelt();
     this.pile = this.buildBin();
     this.keyLight = this.buildLights();
+    this.buildWorkshop();
+    this.buildMagnet();
     this.heatLight = new THREE.PointLight(0xff5a14, 0, 7, 2);
     this.heatLight.position.set(0, 1.6, 1.4);
     this.group.add(this.heatLight);
@@ -200,26 +212,29 @@ export class World {
   private buildBin(): THREE.Mesh {
     const { binSteel, paintOrange, darkSteel } = this.mats;
     const b = this.bin;
+    const steel = this.binTiers[1];
+    b.add(this.binTiers[0], steel, this.binTiers[2]);
     const hw = W.binHalfW;
     const hd = W.binHalfD;
     const fy = W.binFloorY;
     const hgt = W.binRimY - fy;
     const t = 0.12;
     b.position.set(W.binX, 0, 0);
-    b.add(box(hw * 2, t, hd * 2, binSteel, 0, fy - t / 2, 0));
-    b.add(box(hw * 2, hgt, t, binSteel, 0, fy + hgt / 2, -hd)); // back
-    b.add(box(t, hgt, hd * 2, binSteel, -hw, fy + hgt / 2, 0)); // left
-    b.add(box(t, hgt, hd * 2, binSteel, hw, fy + hgt / 2, 0)); // right
-    b.add(box(hw * 2, hgt * 0.62, t, binSteel, 0, fy + hgt * 0.31, hd)); // low front so we can see in
+    steel.add(box(hw * 2, t, hd * 2, binSteel, 0, fy - t / 2, 0));
+    steel.add(box(hw * 2, hgt, t, binSteel, 0, fy + hgt / 2, -hd)); // back
+    steel.add(box(t, hgt, hd * 2, binSteel, -hw, fy + hgt / 2, 0)); // left
+    steel.add(box(t, hgt, hd * 2, binSteel, hw, fy + hgt / 2, 0)); // right
+    steel.add(box(hw * 2, hgt * 0.62, t, binSteel, 0, fy + hgt * 0.31, hd)); // low front so we can see in
     // orange trim along the rim
-    b.add(box(hw * 2 + 0.1, 0.08, 0.2, paintOrange, 0, fy + hgt * 0.62 + 0.02, hd));
-    b.add(box(hw * 2 + 0.1, 0.08, 0.2, paintOrange, 0, W.binRimY, -hd));
-    for (const s of [-1, 1]) b.add(box(0.2, 0.08, hd * 2 + 0.1, paintOrange, s * hw, W.binRimY, 0));
+    steel.add(box(hw * 2 + 0.1, 0.08, 0.2, paintOrange, 0, fy + hgt * 0.62 + 0.02, hd));
+    steel.add(box(hw * 2 + 0.1, 0.08, 0.2, paintOrange, 0, W.binRimY, -hd));
+    for (const s of [-1, 1]) steel.add(box(0.2, 0.08, hd * 2 + 0.1, paintOrange, s * hw, W.binRimY, 0));
     // feet
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.add(box(0.22, 0.16, 0.22, darkSteel, sx * (hw - 0.2), fy - t - 0.08, sz * (hd - 0.2)));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) steel.add(box(0.22, 0.16, 0.22, darkSteel, sx * (hw - 0.2), fy - t - 0.08, sz * (hd - 0.2)));
     // corner ribs
-    for (const sx of [-1, 1]) b.add(box(0.1, hgt, 0.1, darkSteel, sx * hw, fy + hgt / 2, hd));
+    for (const sx of [-1, 1]) steel.add(box(0.1, hgt, 0.1, darkSteel, sx * hw, fy + hgt / 2, hd));
 
+    this.buildCrateAndVault();
     // debris pile (cosmetic fill)
     const geo = new THREE.IcosahedronGeometry(1, 3);
     const p = geo.attributes.position;
@@ -249,6 +264,257 @@ export class World {
 
   shakeBin(a = 1) {
     this.binShake = Math.max(this.binShake, a);
+  }
+
+  /** Wooden crate (level 0) and vault drawer (level 5+) variants of the collection bin. */
+  private buildCrateAndVault() {
+    const hw = W.binHalfW, hd = W.binHalfD, fy = W.binFloorY;
+    const hgt = W.binRimY - fy;
+    const t = 0.14;
+    const wood = new THREE.MeshStandardMaterial({
+      map: canvasTex(256, 256, (g, w, h) => {
+        const r = rng(91);
+        g.fillStyle = '#5a4630';
+        g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 6; i++) {
+          g.fillStyle = `rgb(${72 + r() * 22},${54 + r() * 16},${36 + r() * 10})`;
+          g.fillRect(0, i * 43 + 2, w, 40);
+          for (let k = 0; k < 40; k++) {
+            g.fillStyle = `rgba(30,20,10,${0.1 + r() * 0.2})`;
+            g.fillRect(r() * w, i * 43 + 2 + r() * 40, 20 + r() * 60, 1);
+          }
+        }
+        g.fillStyle = 'rgba(0,0,0,0.5)';
+        for (let i = 0; i < 7; i++) g.fillRect(0, i * 43, w, 3);
+      }, { srgb: true }),
+      roughness: 0.85,
+    });
+    const c = this.binTiers[0];
+    c.add(box(hw * 2, t, hd * 2, wood, 0, fy - t / 2, 0));
+    c.add(box(hw * 2, hgt, t, wood, 0, fy + hgt / 2, -hd));
+    c.add(box(t, hgt, hd * 2, wood, -hw, fy + hgt / 2, 0));
+    c.add(box(t, hgt, hd * 2, wood, hw, fy + hgt / 2, 0));
+    c.add(box(hw * 2, hgt * 0.62, t, wood, 0, fy + hgt * 0.31, hd));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) c.add(box(0.2, hgt + 0.02, 0.2, this.mats.darkSteel, sx * hw, fy + hgt / 2, sz * hd));
+    c.add(box(hw * 2 + 0.1, 0.08, 0.2, this.mats.darkSteel, 0, fy + hgt * 0.62 + 0.02, hd));
+    const v = this.binTiers[2];
+    const { binSteel, paintOrange, darkSteel, chrome } = this.mats;
+    // vault: heavy layered plating with a drawer face, handle and keypad
+    v.add(box(hw * 2 + 0.2, 0.2, hd * 2 + 0.2, darkSteel, 0, fy - 0.1, 0));
+    v.add(box(hw * 2 + 0.12, hgt, 0.26, binSteel, 0, fy + hgt / 2, -hd));
+    v.add(box(0.26, hgt, hd * 2 + 0.12, binSteel, -hw, fy + hgt / 2, 0));
+    v.add(box(0.26, hgt, hd * 2 + 0.12, binSteel, hw, fy + hgt / 2, 0));
+    v.add(box(hw * 2 + 0.12, hgt * 0.66, 0.26, binSteel, 0, fy + hgt * 0.33, hd));
+    v.add(box(hw * 2 + 0.3, 0.12, 0.34, chrome, 0, fy + hgt * 0.66 + 0.04, hd));
+    for (const sx of [-1, 1]) v.add(box(0.34, 0.12, hd * 2 + 0.3, chrome, sx * hw, W.binRimY, 0));
+    v.add(box(hw * 2 + 0.3, 0.12, 0.34, chrome, 0, W.binRimY, -hd));
+    v.add(box(1.5, 0.14, 0.08, chrome, 0, fy + hgt * 0.36, hd + 0.18));
+    v.add(box(hw * 2 - 0.4, 0.07, 0.06, paintOrange, 0, fy + hgt * 0.17, hd + 0.16));
+    const pad = new THREE.MeshStandardMaterial({ color: 0x041208, emissive: 0x33ff88, emissiveIntensity: 1.4 });
+    v.add(box(0.5, 0.24, 0.05, pad, hw - 0.6, fy + hgt * 0.46, hd + 0.17, false));
+    for (let i = 0; i < 6; i++) for (const sx of [-1, 1]) {
+      const rv = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), chrome);
+      rv.position.set(sx * (hw - 0.15), fy + 0.18 + i * 0.2, hd + 0.15);
+      v.add(rv);
+    }
+    for (const t of this.binTiers) t.visible = false;
+    this.binTiers[1].visible = true;
+  }
+
+  /** Workshop upgrade: five tiers that make the shop look lived-in and a little richer each time. */
+  private buildWorkshop() {
+    const { darkSteel, paintOrange, paintDark } = this.mats;
+    const mk = () => {
+      const g = new THREE.Group();
+      g.visible = false;
+      this.group.add(g);
+      this.workshop.push(g);
+      return g;
+    };
+    // L1: work lights over the belt
+    const l1 = mk();
+    for (const x of [-4.6, 6.3]) {
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.16, 0.2), darkSteel);
+      housing.position.set(x, 4.35, -4.85);
+      const tube = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.06, 0.1), new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.93, 0.8).multiplyScalar(2.2) }));
+      tube.position.set(x, 4.25, -4.76);
+      l1.add(housing, tube);
+    }
+    // L2: pegboard with tool outlines on the back wall
+    const l2 = mk();
+    const peg = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.6, 2.0),
+      new THREE.MeshStandardMaterial({
+        map: canvasTex(512, 400, (g, w, h) => {
+          g.fillStyle = '#262a2e';
+          g.fillRect(0, 0, w, h);
+          g.fillStyle = '#14171a';
+          for (let x = 12; x < w; x += 24) for (let y = 12; y < h; y += 24) {
+            g.beginPath();
+            g.arc(x, y, 3, 0, Math.PI * 2);
+            g.fill();
+          }
+          g.strokeStyle = '#ff6a13';
+          g.lineWidth = 3;
+          g.lineCap = 'round';
+          g.beginPath(); // hammer
+          g.moveTo(60, 70); g.lineTo(60, 170); g.moveTo(35, 70); g.lineTo(90, 70); g.stroke();
+          g.beginPath(); // wrench
+          g.moveTo(170, 170); g.lineTo(215, 70); g.arc(222, 56, 18, 2.6, 0.6, false); g.stroke();
+          g.beginPath(); // saw
+          g.moveTo(290, 80); g.lineTo(420, 80); g.lineTo(420, 120); g.lineTo(290, 100); g.closePath(); g.stroke();
+          g.beginPath(); // pliers
+          g.moveTo(80, 250); g.lineTo(130, 330); g.moveTo(130, 250); g.lineTo(80, 330); g.stroke();
+          g.beginPath();
+          g.arc(210, 290, 34, 0, Math.PI * 2);
+          g.moveTo(210, 256); g.lineTo(210, 324); g.stroke();
+          g.strokeRect(320, 230, 130, 110);
+        }, { srgb: true }),
+        roughness: 0.7,
+      }),
+    );
+    peg.position.set(-2.2, 2.2, -5.05);
+    l2.add(peg);
+    // L3: posters
+    const l3 = mk();
+    const poster = (x: number, y: number, w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: canvasTex(256, Math.round((256 * h) / w), draw, { srgb: true }), roughness: 0.8 }));
+      m.position.set(x, y, -5.04);
+      l3.add(m);
+    };
+    poster(2.0, 2.5, 1.5, 2.0, (g, w, h) => {
+      g.fillStyle = '#e8590c';
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = '#16120d';
+      g.font = '800 54px "Barlow Condensed", Arial Narrow, sans-serif';
+      g.textAlign = 'center';
+      g.fillText('SAFETY', w / 2, 70);
+      g.fillText('FIRST', w / 2, 126);
+      g.font = '600 20px "Barlow Condensed", Arial Narrow, sans-serif';
+      g.fillText('KEEP HANDS CLEAR', w / 2, 168);
+      g.fillRect(24, 190, w - 48, 8);
+      g.fillRect(24, 210, w - 48, 8);
+    });
+    poster(3.7, 2.2, 1.0, 1.3, (g, w, h) => {
+      g.fillStyle = '#1b1f23';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#ff6a13';
+      g.lineWidth = 4;
+      g.strokeRect(24, 24, w - 48, h * 0.45);
+      g.beginPath(); g.moveTo(w / 2, 40); g.lineTo(w / 2, h * 0.45); g.stroke();
+      g.fillStyle = '#e9e6e0';
+      g.font = '700 28px "Barlow Condensed", Arial Narrow, sans-serif';
+      g.textAlign = 'center';
+      g.fillText('MODEL 9', w / 2, h * 0.7);
+      g.font = '500 16px "Barlow Condensed", Arial Narrow, sans-serif';
+      g.fillText('HYDRAULIC PRESS', w / 2, h * 0.8);
+    });
+    // L4: epoxy floor and painted lanes
+    const l4 = mk();
+    const lane = new THREE.MeshStandardMaterial({ color: 0xd9a21b, roughness: 0.5 });
+    for (const z of [-2.2, 2.3]) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(14.5, 0.14), lane);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(-2.3, W.floorY + 0.004, z);
+      l4.add(m);
+    }
+    const zone = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 4.5), lane);
+    zone.rotation.x = -Math.PI / 2;
+    zone.position.set(-4.9, W.floorY + 0.004, 0);
+    l4.add(zone);
+    // L5: neon sign, shelves
+    const l5 = mk();
+    const neonTex = canvasTex(512, 128, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      g.font = '800 96px "Barlow Condensed", Arial Narrow, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.shadowColor = '#ff6a13';
+      g.shadowBlur = 18;
+      g.fillStyle = '#ffd2b0';
+      g.fillText('PRESS IT', w / 2, h / 2 + 4);
+      g.lineWidth = 3;
+      g.strokeStyle = '#ff6a13';
+      g.strokeText('PRESS IT', w / 2, h / 2 + 4);
+    }, { srgb: true });
+    this.neon = new THREE.MeshBasicMaterial({ map: neonTex, transparent: true, toneMapped: false, color: new THREE.Color(2, 1.6, 1.3) });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.8), this.neon);
+    sign.position.set(7.0, 5.5, -5.0);
+    l5.add(sign);
+    const shelf = new THREE.Group();
+    for (const y of [0.7, 1.7]) {
+      const board = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 0.6), paintDark);
+      board.position.set(0, y, 0);
+      shelf.add(board);
+    }
+    for (const sx of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.2, 0.6), paintOrange);
+      post.position.set(sx * 1.1, 1.0, 0);
+      shelf.add(post);
+    }
+    for (let i = 0; i < 4; i++) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.3 + (i % 2) * 0.15, 0.4), darkSteel);
+      b.position.set(-0.8 + i * 0.5, 0.9 + (i % 2) * 0.07, 0);
+      shelf.add(b);
+    }
+    shelf.position.set(8.0, W.floorY, -4.3);
+    l5.add(shelf);
+  }
+
+  /** Lucky Magnet upgrade: an electromagnet on a chain over the right side of the shop. */
+  private buildMagnet() {
+    const { darkSteel, chrome } = this.mats;
+    const m = this.magnet;
+    m.position.set(5.0, 5.2, -2.2);
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 6, 6), darkSteel);
+    chain.position.y = 3.5;
+    m.add(chain);
+    const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.7, 0.4, 28), darkSteel);
+    housing.castShadow = true;
+    m.add(housing);
+    const face = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.08, 28), this.magnetGlow);
+    face.position.y = -0.24;
+    m.add(face);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.2, 14), chrome);
+    cap.position.y = 0.3;
+    m.add(cap);
+    m.add(this.magnetCoils);
+    m.visible = false;
+    this.group.add(m);
+  }
+
+  /** Apply upgrade levels to the room: bin tier, workshop tiers, magnet size. */
+  setUpgrades(l: Levels) {
+    const prev = this.levels;
+    this.levels = { ...l };
+    const tier = l.bin === 0 ? 0 : l.bin <= 4 ? 1 : 2;
+    this.binTiers.forEach((t, i) => (t.visible = i === tier));
+    this.workshop.forEach((g, i) => (g.visible = l.workshop > i));
+    const floorMat = this.mats.concreteFloor;
+    floorMat.roughness = l.workshop >= 4 ? 0.34 : 0.78;
+    this.keyLight.intensity = 900 * (1 + 0.04 * l.workshop);
+    if (!prev || prev.magnet !== l.magnet) {
+      this.magnet.visible = l.magnet > 0;
+      this.magnet.scale.setScalar(0.8 + 0.07 * l.magnet);
+      while (this.magnetCoils.children.length) {
+        const c = this.magnetCoils.children[0] as THREE.Mesh;
+        this.magnetCoils.remove(c);
+        c.geometry.dispose();
+      }
+      const copper = new THREE.MeshStandardMaterial({ color: 0xb87333, metalness: 1, roughness: 0.32 });
+      for (let i = 0; i < 2 + l.magnet; i++) {
+        const t = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.05, 8, 28), copper);
+        t.rotation.x = Math.PI / 2;
+        t.position.y = 0.17 - i * 0.075;
+        t.castShadow = true;
+        this.magnetCoils.add(t);
+      }
+    }
+  }
+
+  /** A powerup just appeared: the magnet flares. */
+  pulseMagnet() {
+    this.magnetPulse = 1;
   }
 
   // ---------------------------------------------------------------- lights
@@ -281,7 +547,7 @@ export class World {
   }
 
   /** `beltVel` in units/s (positive moves objects toward the bin). */
-  update(dt: number, beltVel: number, heat01: number) {
+  update(dt: number, beltVel: number, heat01: number, time = 0) {
     this.beltTex.offset.x -= (beltVel * dt) / 0.6;
     // pile
     const target = Math.min(1, this.pileFill);
@@ -293,6 +559,9 @@ export class World {
       this.binShake = Math.max(0, this.binShake - dt * 2.2);
       this.bin.position.y = Math.sin(performance.now() * 0.06) * 0.04 * this.binShake;
     } else this.bin.position.y = 0;
+    this.magnetPulse = Math.max(0, this.magnetPulse - dt * 1.4);
+    this.magnetGlow.emissiveIntensity = 0.35 + this.magnetPulse * 4 + Math.sin(time * 3) * 0.08;
+    if (this.neon) this.neon.color.setScalar(1.6 + Math.sin(time * 23) * 0.04 + (Math.sin(time * 1.3) > 0.97 ? -0.8 : 0));
     const h = Math.max(0, (heat01 - 0.3) / 0.7);
     this.heatLight.intensity = 9 * h * h;
   }

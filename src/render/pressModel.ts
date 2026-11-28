@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { Mats } from './materials';
+import type { Levels } from '../game/upgrades';
+import { CoolingFans, LeverArm, Scanner, frostTexture, trailTexture } from './pressExtras';
 
 const P = CONFIG.press;
 const HEAD_BOTTOM = 6.1;
@@ -17,7 +19,7 @@ function box(w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0,
   return m;
 }
 
-/** The hydraulic press. Phase 2 adds upgrade-driven visual variants on top of this base. */
+/** The hydraulic press, with a visible variant for every upgrade. */
 export class PressModel {
   group = new THREE.Group();
   plate = new THREE.Group();
@@ -32,8 +34,27 @@ export class PressModel {
   private lampMat: THREE.MeshStandardMaterial;
   private plateMesh: THREE.Mesh;
   private plateY = P.plateUpY;
+  private barrels: THREE.Mesh[] = [];
+  private rings: THREE.Mesh[] = [];
+  private hoses: THREE.Mesh[] = [];
+  private rodThick = 1;
+  private plateDecor = new THREE.Group();
+  private frost: THREE.Mesh[] = [];
+  private frostMat: THREE.MeshBasicMaterial;
+  private trails: THREE.Mesh[] = [];
+  private trailMat: THREE.MeshBasicMaterial;
+  private fans: CoolingFans;
+  private scanner: Scanner;
+  private lever: LeverArm;
+  private levels: Levels | null = null;
+  private heatGlow = 0;
+  private fxFlags = { overdrive: false, coolant: false, nitro: false, goldrush: false };
+  private stampT = 0;
+  private platePlain: THREE.Color;
+  private m: Mats;
 
   constructor(mats: Mats) {
+    this.m = mats;
     const g = this.group;
     const { darkSteel, steel, paintOrange, paintDark, hazard, chrome } = mats;
 
@@ -74,19 +95,23 @@ export class PressModel {
     motor.castShadow = true;
     g.add(motor);
     const hoseMat = new THREE.MeshStandardMaterial({ color: 0x0f1011, roughness: 0.55, metalness: 0.1 });
-    for (const s of [-1, 1]) {
-      const bx = s * 1.15;
+    // eight hoses are built; Hydraulic Force reveals more of them
+    const hoseDefs: [number, number, number][] = [[-1, 0, 0], [1, 0, 0], [-1, 0.32, 0.12], [1, -0.32, 0.12], [-1, -0.3, -0.1], [1, 0.34, -0.1], [-1, 0.55, 0.2], [1, -0.55, 0.2]];
+    hoseDefs.forEach(([sd, dx, dz], i) => {
+      const bxp = sd * 1.15 + dx;
       const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(2.4 + s * 0.2, HEAD_BOTTOM + 1.55, -0.3),
-        new THREE.Vector3(2.0 + s * 0.4, HEAD_BOTTOM + 1.1, 0.1),
-        new THREE.Vector3(bx + 0.5, HEAD_BOTTOM + 0.85, 0.6),
-        new THREE.Vector3(bx + 0.1, HEAD_BOTTOM - 0.25, 0.65),
-        new THREE.Vector3(bx + 0.08, BARREL_BOTTOM + 0.35, 0.35),
+        new THREE.Vector3(2.4 + sd * 0.2 + dx * 0.4, HEAD_BOTTOM + 1.55, -0.3),
+        new THREE.Vector3(2.0 + sd * 0.4 + dx * 0.5, HEAD_BOTTOM + 1.1 + dz, 0.1),
+        new THREE.Vector3(bxp + 0.5 * (i % 2 ? -1 : 1) * 0.0 + sd * 0.5, HEAD_BOTTOM + 0.85, 0.6 + dz),
+        new THREE.Vector3(bxp + sd * 0.1, HEAD_BOTTOM - 0.25, 0.65 + dz * 1.5),
+        new THREE.Vector3(bxp + sd * 0.08, BARREL_BOTTOM + 0.35, 0.35 + dz),
       ]);
-      const hose = new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.07, 8), hoseMat);
+      const hose = new THREE.Mesh(new THREE.TubeGeometry(curve, 40, i < 2 ? 0.07 : 0.055, 8), hoseMat);
       hose.castShadow = true;
+      hose.visible = i < 2;
+      this.hoses.push(hose);
       g.add(hose);
-    }
+    });
 
     // ---- barrels (fixed) and rods (extend)
     this.barrelMat = new THREE.MeshStandardMaterial({
@@ -103,12 +128,14 @@ export class PressModel {
       const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, HEAD_BOTTOM - BARREL_BOTTOM, 32), this.barrelMat);
       barrel.position.set(x, (HEAD_BOTTOM + BARREL_BOTTOM) / 2, 0);
       barrel.castShadow = true;
+      this.barrels.push(barrel);
       g.add(barrel);
       // barrel rings
       for (const ry of [BARREL_BOTTOM + 0.06, HEAD_BOTTOM - 0.1, (HEAD_BOTTOM + BARREL_BOTTOM) / 2]) {
         const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.455, 0.455, 0.09, 32), steel);
         ring.position.set(x, ry, 0);
         ring.castShadow = true;
+        this.rings.push(ring);
         g.add(ring);
       }
       // gland (rod exit)
@@ -128,6 +155,7 @@ export class PressModel {
     this.plateMat = steel.clone();
     this.plateMat.emissive = new THREE.Color(0xff4a00);
     this.plateMat.emissiveIntensity = 0;
+    this.platePlain = this.plateMat.color.clone();
     const t = P.plateThickness;
     this.plateMesh = box(3.6, t, 1.7, this.plateMat, 0, t / 2, 0);
     this.plate.add(this.plateMesh);
@@ -150,9 +178,168 @@ export class PressModel {
       this.plate.add(box(1.04, 0.1, 1.04, steel, s * POST_X, t * 0.55 + 0.7, POST_Z));
       this.plate.add(box(1.04, 0.1, 1.04, steel, s * POST_X, t * 0.55 - 0.5, POST_Z));
     }
+    this.plate.add(this.plateDecor);
     g.add(this.plate);
+
+    // frost over the cylinders (Cooling Fan, late levels)
+    this.frostMat = new THREE.MeshBasicMaterial({ map: frostTexture(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.NormalBlending });
+    for (const s of [-1, 1]) {
+      const f = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, HEAD_BOTTOM - BARREL_BOTTOM + 0.1, 28, 1, true), this.frostMat);
+      f.position.set(s * 1.15, (HEAD_BOTTOM + BARREL_BOTTOM) / 2, 0);
+      f.renderOrder = 2;
+      this.frost.push(f);
+      g.add(f);
+    }
+    // motion trails behind the plate (Piston Speed)
+    this.trailMat = new THREE.MeshBasicMaterial({ map: trailTexture(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xdfe8ff });
+    for (const s of [-1, 1]) {
+      const t = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 1), this.trailMat);
+      t.position.set(s * 1.15, 3, 0.1);
+      t.visible = false;
+      t.renderOrder = 3;
+      this.trails.push(t);
+      g.add(t);
+    }
+
+    this.fans = new CoolingFans(mats, HEAD_BOTTOM + 0.5);
+    this.scanner = new Scanner(mats);
+    this.lever = new LeverArm(mats);
+    g.add(this.fans.group, this.scanner.group, this.lever.group);
     this.setPlateY(P.plateUpY);
   }
+
+  // ---------------------------------------------------------------- upgrade visuals
+  /** Rebuild whatever each upgrade changes on the press. Cheap; called on load and on purchase. */
+  setUpgrades(l: Levels) {
+    const prev = this.levels;
+    this.levels = { ...l };
+    // Hydraulic Force: thicker pistons, more hoses
+    this.rodThick = 1 + 0.026 * l.force;
+    const bt = 1 + 0.018 * l.force;
+    this.barrels.forEach((b) => b.scale.set(bt, 1, bt));
+    this.rings.forEach((r) => r.scale.set(bt, 1, bt));
+    const hoseN = Math.min(8, 2 + Math.floor(l.force / 3.5));
+    this.hoses.forEach((h, i) => (h.visible = i < hoseN));
+    // Piston Speed: dull steel rods become chrome
+    const c = l.speed / 10;
+    this.rodMat.color.setRGB(0.54 + 0.4 * c, 0.56 + 0.4 * c, 0.6 + 0.38 * c);
+    this.rodMat.roughness = 0.5 - 0.44 * c;
+    this.rodMat.envMapIntensity = 1 + 1.2 * c;
+    // Cooling Fan
+    this.fans.setLevel(l.cooling);
+    const frost = Math.max(0, l.cooling - 8) / 2;
+    this.frostMat.opacity = frost * 0.55;
+    this.frost.forEach((f) => (f.visible = frost > 0));
+    this.barrelMat.color.setRGB(0.36 + 0.3 * frost, 0.38 + 0.34 * frost, 0.41 + 0.4 * frost);
+    // Press Plate
+    if (!prev || prev.plate !== l.plate) this.buildPlateDecor(Math.floor(l.plate / 2));
+    // Value Appraiser + Auto Press
+    this.scanner.setLevel(l.appraiser);
+    this.lever.setLevel(l.auto);
+    this.setPlateY(this.plateY);
+  }
+
+  private buildPlateDecor(tier: number) {
+    const d = this.plateDecor;
+    for (const c of [...d.children]) {
+      d.remove(c);
+      if ((c as THREE.Mesh).geometry) (c as THREE.Mesh).geometry.dispose();
+    }
+    const t = P.plateThickness;
+    const tungsten = tier >= 3;
+    this.plateMat.color.copy(tungsten ? new THREE.Color(0x5a626d) : this.platePlain);
+    this.plateMat.metalness = 1;
+    this.plateMat.roughness = tungsten ? 0.9 : 1; // multiplies the roughness map
+    const ribMat = this.m.paintDark;
+    if (tier >= 1) {
+      // ridged: ribs on the front face and grooves along the top
+      for (let i = 0; i < 13; i++) d.add(box(0.07, t * 0.72, 0.05, ribMat, -1.62 + i * 0.27, t * 0.5, 0.87));
+      for (let i = 0; i < 6; i++) d.add(box(3.0, 0.03, 0.05, ribMat, 0, t + 0.15, -0.55 + i * 0.22));
+    }
+    if (tier >= 2) {
+      // spikes under the plate
+      const cone = new THREE.ConeGeometry(0.075, 0.26, 8);
+      const spikeMat = tungsten ? this.m.darkSteel : this.m.steel;
+      const spikes = new THREE.InstancedMesh(cone, spikeMat, 24);
+      const mtx = new THREE.Matrix4();
+      let n = 0;
+      for (let ix = 0; ix < 8; ix++) for (let iz = 0; iz < 3; iz++) {
+        mtx.makeRotationX(Math.PI).setPosition(-1.45 + ix * 0.415, -0.12, -0.5 + iz * 0.5);
+        spikes.setMatrixAt(n++, mtx);
+      }
+      spikes.castShadow = true;
+      d.add(spikes);
+      if (tier >= 4) {
+        const gem = new THREE.OctahedronGeometry(0.075, 0);
+        gem.scale(1, 1.3, 1);
+        const gm = new THREE.MeshStandardMaterial({ color: 0xe6f6ff, emissive: 0x5fb4ff, emissiveIntensity: 1.1, metalness: 0.2, roughness: 0.04 });
+        const tips = new THREE.InstancedMesh(gem, gm, 24);
+        n = 0;
+        for (let ix = 0; ix < 8; ix++) for (let iz = 0; iz < 3; iz++) {
+          mtx.makeTranslation(-1.45 + ix * 0.415, -0.27, -0.5 + iz * 0.5);
+          tips.setMatrixAt(n++, mtx);
+        }
+        d.add(tips);
+      }
+    }
+  }
+
+  setFx(f: { overdrive: boolean; coolant: boolean; nitro: boolean; goldrush: boolean }) {
+    this.fxFlags = f;
+  }
+
+  /** Purchase feedback: a quick orange flash over the whole machine. */
+  stamp() {
+    this.stampT = 1;
+  }
+
+  /** Per-frame animation: fans, lever + arm, scanner, trails, and the final glow mix. */
+  animate(dt: number, t: number, s: { pressAmount: number; plateVel: number; heat01: number; locked: boolean; auto: boolean; objTop: number; ready: boolean }) {
+    const fx = this.fxFlags;
+    this.fans.update(dt, s.heat01, fx.coolant);
+    this.scanner.update(t, s.ready, s.objTop);
+    this.lever.update(dt, t, s.pressAmount, s.locked, s.auto);
+    this.stampT = Math.max(0, this.stampT - dt * 2.6);
+
+    // glow: heat is orange, overdrive gold-white, coolant ice
+    const pulse = 0.5 + 0.5 * Math.sin(t * 16);
+    let fxGlow = 0;
+    const col = new THREE.Color(0xff4a00);
+    if (fx.overdrive) {
+      fxGlow = 0.9 + 0.5 * pulse;
+      col.setRGB(1, 0.78, 0.25);
+    } else if (fx.coolant) {
+      fxGlow = 0.55;
+      col.setRGB(0.45, 0.78, 1);
+    }
+    const stamp = this.stampT;
+    if (stamp > 0 && fxGlow === 0) col.setRGB(1, 0.45, 0.1);
+    const heatCol = fxGlow > 0 || stamp > 0;
+    for (const m of [this.rodMat, this.barrelMat, this.plateMat]) {
+      if (heatCol) m.emissive.copy(col);
+      else m.emissive.setRGB(1, 0.29, 0);
+    }
+    this.rodMat.emissiveIntensity = Math.max(this.heatGlow * 1.1, fxGlow, stamp * 0.9);
+    this.barrelMat.emissiveIntensity = Math.max(this.heatGlow * 0.5, fxGlow * 0.5, stamp * 0.4);
+    this.plateMat.emissiveIntensity = Math.max(this.heatGlow * 0.35, fxGlow * 0.4, stamp * 0.35);
+
+    // trails (Piston Speed levels, or Nitro)
+    const lvl = (this.levels?.speed ?? 0) / 10;
+    const k = Math.min(1, Math.max(lvl, fx.nitro ? 1 : 0));
+    const v = s.plateVel;
+    const show = k > 0 && Math.abs(v) > 3.2;
+    const len = Math.min(2.6, Math.abs(v) * 0.11 * (0.35 + k));
+    this.trailMat.opacity = show ? Math.min(0.55, (Math.abs(v) - 3) * 0.08) * (0.4 + 0.6 * k) : 0;
+    this.trails.forEach((tr, i) => {
+      tr.visible = show;
+      if (!show) return;
+      tr.scale.set(1 + (this.rodThick - 1) * 0.5, len, 1);
+      const top = this.plateY + P.plateThickness + 0.12;
+      tr.position.set(i === 0 ? -1.15 : 1.15, v < 0 ? top + len / 2 : this.plateY - len / 2, 0.12);
+      tr.rotation.z = v < 0 ? 0 : Math.PI;
+    });
+  }
+
 
   setPlateY(y: number) {
     this.plateY = y;
@@ -161,7 +348,7 @@ export class PressModel {
     const len = Math.max(0.05, BARREL_BOTTOM - top);
     for (let i = 0; i < this.rods.length; i++) {
       const s = i === 0 ? -1 : 1;
-      this.rods[i].scale.set(1, len, 1);
+      this.rods[i].scale.set(this.rodThick, len, this.rodThick);
       this.rods[i].position.set(s * 1.15, top + len / 2, 0);
     }
   }
@@ -173,9 +360,7 @@ export class PressModel {
   /** heat01 in 0..1; locked flashes the lamp red. */
   setHeat(heat01: number, locked: boolean, time: number) {
     const glow = Math.pow(Math.max(0, (heat01 - 0.25) / 0.75), 1.5);
-    this.rodMat.emissiveIntensity = glow * 1.1;
-    this.barrelMat.emissiveIntensity = glow * 0.5;
-    this.plateMat.emissiveIntensity = glow * 0.35;
+    this.heatGlow = glow;
     if (locked) {
       const f = 0.5 + 0.5 * Math.sin(time * 14);
       this.lampMat.emissive.setRGB(1, 0.08, 0.04);
