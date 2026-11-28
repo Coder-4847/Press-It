@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CONFIG } from '../config';
+import { CONFIG, FINISHES } from '../config';
 import type { Mats } from './materials';
 import type { Levels } from '../game/upgrades';
 import { CoolingFans, LeverArm, Scanner, frostTexture, trailTexture } from './pressExtras';
@@ -52,11 +52,15 @@ export class PressModel {
   private stampT = 0;
   private platePlain: THREE.Color;
   private m: Mats;
+  paint: THREE.MeshStandardMaterial;
 
   constructor(mats: Mats) {
     this.m = mats;
     const g = this.group;
-    const { darkSteel, steel, paintOrange, paintDark, hazard, chrome } = mats;
+    const { darkSteel, steel, paintDark, hazard, chrome } = mats;
+    // the press gets its own paint so a Prestige finish doesn't recolour the rest of the shop
+    this.paint = mats.paintOrange.clone();
+    const paintOrange = this.paint;
 
     // ---- posts + base plates
     for (const s of [-1, 1]) {
@@ -282,6 +286,14 @@ export class PressModel {
         d.add(tips);
       }
     }
+  }
+
+  /** Prestige paint job (index into FINISHES). */
+  setFinish(i: number) {
+    const f = FINISHES[i % FINISHES.length];
+    this.paint.color.setHex(f.color);
+    this.paint.metalness = f.metalness;
+    this.paint.roughness = f.roughness;
   }
 
   setFx(f: { overdrive: boolean; coolant: boolean; nitro: boolean; goldrush: boolean }) {

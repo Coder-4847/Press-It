@@ -18,12 +18,23 @@ export interface SaveData {
   volume: number;
   muted: boolean;
   savedAt: number;
+  /** Times the Diamond has been broken and the run restarted. */
+  prestige: number;
+  /** Diamonds broken in total. */
+  beaten: number;
+  music: number;
+  /** null = follow the OS setting */
+  reducedMotion: boolean | null;
+  lowQuality: boolean;
+  /** bitmask of onboarding hints already shown */
+  hints: number;
 }
 
 export function defaultSave(): SaveData {
   return {
     v: SAVE_VERSION, money: 0, levels: emptyLevels(), unlocked: OBJECTS.map((_, i) => i === 0), selected: 0,
     crushed: 0, earned: 0, overheats: 0, playTime: 0, volume: 0.7, muted: false, savedAt: 0,
+    prestige: 0, beaten: 0, music: 0.55, reducedMotion: null, lowQuality: false, hints: 0,
   };
 }
 
@@ -54,6 +65,12 @@ export function sanitize(raw: unknown): SaveData {
     volume: num(r.volume, 0, 1, d.volume),
     muted: r.muted === true,
     savedAt: num(r.savedAt, 0, 1e15, 0),
+    prestige: Math.floor(num(r.prestige, 0, 999, 0)),
+    beaten: Math.floor(num(r.beaten, 0, 9999, 0)),
+    music: num(r.music, 0, 1, d.music),
+    reducedMotion: typeof r.reducedMotion === 'boolean' ? r.reducedMotion : null,
+    lowQuality: r.lowQuality === true,
+    hints: Math.floor(num(r.hints, 0, 255, 0)),
   };
 }
 

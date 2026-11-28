@@ -3,7 +3,7 @@ import { OBJECTS, POWERUPS, UPGRADES, type ObjectKind, type PowerupId, type Upgr
 import { describeUpgrade, unlockCost, upgradeCost, type Levels } from '../game/upgrades';
 
 const G = (inner: string) => `<svg viewBox="0 0 32 32">${inner}</svg>`;
-const GLYPHS: Record<ObjectKind, string> = {
+export const GLYPHS: Record<ObjectKind, string> = {
   can: G('<path d="M10 7h12v19c0 1.1-2.7 2-6 2s-6-.9-6-2z"/><ellipse cx="16" cy="7" rx="6" ry="1.8"/><path d="M10 12h12M10 22h12"/>'),
   duck: G('<path d="M6 20c0-4 3-6 6-6h4c2 0 3-1.5 3-3.5V10a4 4 0 118 0v1l3 1.5-3 1.5V15c0 5-5 9-11 9S6 24 6 20z"/><circle cx="23" cy="9.5" r=".6"/>'),
   melon: G('<ellipse cx="16" cy="17" rx="12" ry="9"/><path d="M8 11c3 4 3 10 0 14M16 8v18M24 11c-3 4-3 10 0 14"/>'),
@@ -30,6 +30,7 @@ const PGLYPHS: Record<PowerupId, string> = {
 const ICON_SOUND = '<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.500 9a4 4 0 010 6M18 6.500a8 8 0 010 11"/></svg>';
 const ICON_MUTE = '<svg viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path d="M16 9.500l5 5M21 9.500l-5 5"/></svg>';
 const ICON_WRENCH = '<svg viewBox="0 0 24 24"><path d="M14.500 6.500a4 4 0 005.300 5.300L11 20.500a2.100 2.100 0 01-3-3l8.700-8.700"/><path d="M14.500 6.500l3 3"/></svg>';
+const ICON_GEAR = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.500M12 19v2.500M3 12h2.500M19 12h2.500M5.600 5.600l1.800 1.800M16.600 16.600l1.800 1.800M5.600 18.400l1.800-1.800M16.600 7.400l1.800-1.800"/></svg>';
 const ICON_LOCK = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>';
 
 export interface HudHandlers {
@@ -42,7 +43,8 @@ export interface HudHandlers {
   onVolume(v: number): void;
   onCollect(id: number): void;
   /** Called with the (animated) width in px the upgrade panel occupies on desktop. */
-  onPanelWidth(px: number): void;
+  onPanelWidth(right: number, bottom: number, top: number): void;
+  onPause(): void;
 }
 
 export interface ShopView {
@@ -91,6 +93,7 @@ export class Hud {
           <button class="icon-btn" id="mute" aria-label="Mute">${ICON_SOUND}</button>
         </div>
         <button class="icon-btn wide" id="panelBtn" aria-label="Upgrades">${ICON_WRENCH}<span>UPGRADES</span></button>
+        <button class="icon-btn" id="pauseBtn" aria-label="Pause and settings">${ICON_GEAR}</button>
       </div>
       <div class="gauge" id="gauge">
         <span class="glbl">HEAT</span>
@@ -121,6 +124,7 @@ export class Hud {
     });
     (this.el.vol as HTMLInputElement).addEventListener('input', (e) => h.onVolume(parseFloat((e.target as HTMLInputElement).value)));
     this.el.panelBtn.addEventListener('click', () => this.togglePanel());
+    root.querySelector('#pauseBtn')!.addEventListener('click', () => h.onPause());
     this.el.panelClose.addEventListener('click', () => this.setPanel(false));
     for (const id of ['panel', 'panelBtn', 'strip', 'pchips']) this.el[id].addEventListener('pointerdown', (e) => e.stopPropagation());
 
@@ -144,24 +148,50 @@ export class Hud {
     // open by default only where there is room beside the scene
     this.setPanel(this.roomForPanel(), true);
     window.addEventListener('resize', () => {
-      if (!this.isSheet()) this.applyPanelWidth(this.panelOpen ? this.panelPx() : 0);
-      else this.applyPanelWidth(0);
+      this.panelState.w = this.panelOpen ? (this.isSheet() ? this.sheetPx() : this.panelPx()) : 0;
+      this.applyPanelWidth(this.panelState.w);
     });
   }
 
   // ---------------------------------------------------------------- layout helpers
   private isSheet() {
-    return window.matchMedia('(max-width: 820px), (max-aspect-ratio: 1/1)').matches;
+    return window.matchMedia('(max-width: 820px), (max-aspect-ratio: 1/1), (max-height: 520px)').matches;
   }
   private roomForPanel() {
     return window.innerWidth >= 1100 && !this.isSheet();
   }
+  private sheetPx() {
+    return Math.min(window.innerHeight * 0.56, 470);
+  }
   private panelPx() {
     return Math.min(320, Math.max(270, window.innerWidth * 0.24));
   }
+  /** Open the side panel if there's room for it (desktop); closed on phones. */
+  autoPanel(instant = false) {
+    this.setPanel(this.roomForPanel(), instant);
+  }
+
+  get isSheetMode() {
+    return this.isSheet();
+  }
+  /** Space the UI takes from the scene: the side panel on desktop, the strip/sheet on phones. */
+  private insets(w: number): { right: number; bottom: number; top: number } {
+    if (!this.isSheet()) return { right: w, bottom: 0, top: 0 };
+    const H = this.root.getBoundingClientRect().height;
+    const stripTop = this.el.strip.getBoundingClientRect().top - this.root.getBoundingClientRect().top;
+    const baseBottom = Math.max(0, H - stripTop) + 8;
+    const top = this.el.moneyBox.getBoundingClientRect().bottom - this.root.getBoundingClientRect().top + 8;
+    return { right: 0, bottom: Math.max(baseBottom, w), top };
+  }
   private applyPanelWidth(w: number) {
-    this.root.style.setProperty('--panel-w', w + 'px');
-    this.h.onPanelWidth(w);
+    const sheet = this.isSheet();
+    this.root.style.setProperty('--panel-w', (sheet ? 0 : w) + 'px');
+    const i = this.insets(w);
+    this.h.onPanelWidth(i.right, i.bottom, i.top);
+  }
+  /** Re-send the layout insets (after a resize or when the strip moves). */
+  relayout() {
+    this.applyPanelWidth(this.panelState.w);
   }
   togglePanel() {
     this.setPanel(!this.panelOpen);
@@ -170,7 +200,7 @@ export class Hud {
     this.panelOpen = open;
     this.el.panel.classList.toggle('open', open);
     this.el.panelBtn.classList.toggle('active', open);
-    const target = open && !this.isSheet() ? this.panelPx() : 0;
+    const target = open ? (this.isSheet() ? this.sheetPx() : this.panelPx()) : 0;
     if (instant) {
       this.panelState.w = target;
       this.applyPanelWidth(target);
@@ -411,8 +441,22 @@ export class Hud {
     this.el.hold.classList.toggle('down', down);
   }
 
+  /** The single onboarding pill: `step` is 1..3, or 0 for no step badge. */
+  showHint(html: string, step = 0) {
+    const h = this.el.hint;
+    h.innerHTML = (step ? `<span class="step num">${step}/3</span>` : '') + html;
+    h.classList.remove('hide');
+  }
   hideHint() {
     this.el.hint.classList.add('hide');
+  }
+
+  /** Pulse a card (or the panel button) to point a new player at it. */
+  nudge(target: UpgradeId | 'panel' | null) {
+    for (const c of this.cards.values()) c.el.classList.remove('nudge');
+    this.el.panelBtn.classList.remove('nudge');
+    if (target === 'panel') this.el.panelBtn.classList.add('nudge');
+    else if (target) this.cards.get(target)?.el.classList.add('nudge');
   }
 
   // ---------------------------------------------------------------- powerup orbs + timer chips

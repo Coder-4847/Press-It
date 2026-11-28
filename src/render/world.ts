@@ -38,6 +38,21 @@ export class World {
   private magnetPulse = 0;
   private neon: THREE.MeshBasicMaterial | null = null;
   private levels: Levels | null = null;
+  private hemi!: THREE.HemisphereLight;
+  private rim!: THREE.DirectionalLight;
+  private fillLight!: THREE.DirectionalLight;
+  private keyBase = 900;
+  private dim = 0;
+  // the Diamond's glass case
+  private caseGroup = new THREE.Group();
+  private caseGem: THREE.Object3D | null = null;
+  private caseLid = new THREE.Group();
+  private caseSpot!: THREE.SpotLight;
+  private caseGlow!: THREE.Mesh;
+  private caseOpen = 0;
+  caseOwned = false;
+  /** Spotlight on the real Diamond while the finale builds. */
+  finaleSpot!: THREE.SpotLight;
 
   constructor(private mats: Mats) {
     this.beltTex = mats.beltTex;
@@ -48,6 +63,7 @@ export class World {
     this.keyLight = this.buildLights();
     this.buildWorkshop();
     this.buildMagnet();
+    this.buildDiamondCase();
     this.heatLight = new THREE.PointLight(0xff5a14, 0, 7, 2);
     this.heatLight.position.set(0, 1.6, 1.4);
     this.group.add(this.heatLight);
@@ -97,7 +113,7 @@ export class World {
     // props: barrels, crates, shelf
     const r = rng(21);
     const barrelMat = new THREE.MeshStandardMaterial({ color: 0x2c3a48, metalness: 0.6, roughness: 0.55 });
-    for (const [x, z] of [[-5.1, -3.4], [-4.3, -3.9], [8.3, -3.6]] as [number, number][]) {
+    for (const [x, z] of [[-7.1, -3.4], [-6.3, -3.9], [8.3, -3.6]] as [number, number][]) {
       const b = cyl(0.5, 0.5, 1.5, barrelMat);
       b.position.set(x, W.floorY + 0.75, z);
       g.add(b);
@@ -492,7 +508,8 @@ export class World {
     this.workshop.forEach((g, i) => (g.visible = l.workshop > i));
     const floorMat = this.mats.concreteFloor;
     floorMat.roughness = l.workshop >= 4 ? 0.34 : 0.78;
-    this.keyLight.intensity = 900 * (1 + 0.04 * l.workshop);
+    this.keyBase = 900 * (1 + 0.04 * l.workshop);
+    this.applyDim();
     if (!prev || prev.magnet !== l.magnet) {
       this.magnet.visible = l.magnet > 0;
       this.magnet.scale.setScalar(0.8 + 0.07 * l.magnet);
@@ -510,6 +527,113 @@ export class World {
         this.magnetCoils.add(t);
       }
     }
+  }
+
+  /** The Diamond on its pedestal in a lit glass case, visible from the very first second. */
+  private buildDiamondCase() {
+    const { darkSteel, paintOrange, chrome, paintDark } = this.mats;
+    const g = this.caseGroup;
+    g.position.set(-5.0, W.floorY, -2.5);
+    const ped = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.3, 1.3), paintDark);
+    ped.position.y = 1.15;
+    ped.castShadow = true;
+    ped.receiveShadow = true;
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 1.4), paintOrange);
+    trim.position.y = 2.32;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 1.5), darkSteel);
+    base.position.y = 0.07;
+    const plaque = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.9, 0.34),
+      new THREE.MeshStandardMaterial({
+        map: canvasTex(256, 96, (c, w, h) => {
+          c.fillStyle = '#1b1e22';
+          c.fillRect(0, 0, w, h);
+          c.fillStyle = '#e9e6e0';
+          c.textAlign = 'center';
+          c.font = '700 40px "Barlow Condensed", Arial Narrow, sans-serif';
+          c.fillText('THE DIAMOND', w / 2, 46);
+          c.fillStyle = '#ff6a13';
+          c.font = '600 22px "Barlow Condensed", Arial Narrow, sans-serif';
+          c.fillText('$3,000,000', w / 2, 78);
+        }, { srgb: true }),
+        roughness: 0.5,
+      }),
+    );
+    plaque.position.set(0, 1.2, 0.66);
+    g.add(ped, trim, base, plaque);
+    // glass box, chrome corner posts and a lid that lifts when you own it
+    const glass = new THREE.MeshPhysicalMaterial({ color: 0xcfe8ff, transparent: true, opacity: 0.13, roughness: 0.02, metalness: 0, side: THREE.DoubleSide, depthWrite: false, envMapIntensity: 2.4 });
+    const box = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.2, 1.15), glass);
+    box.position.y = 2.38 + 0.6;
+    box.renderOrder = 2;
+    g.add(box);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.2, 0.05), chrome);
+      post.position.set(sx * 0.575, 2.98, sz * 0.575);
+      g.add(post);
+    }
+    for (const y of [2.38, 3.58]) {
+      const fr = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.05, 1.2), chrome);
+      fr.position.y = y;
+      this.caseLid.add(y > 3 ? fr : new THREE.Group());
+      if (y < 3) g.add(fr);
+    }
+    this.caseLid.position.y = 0;
+    g.add(this.caseLid);
+    // glow behind the gem
+    this.caseGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.2, 2.2),
+      new THREE.MeshBasicMaterial({
+        map: canvasTex(64, 64, (c, w, h) => {
+          const gr = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+          gr.addColorStop(0, 'rgba(170,215,255,0.9)');
+          gr.addColorStop(1, 'rgba(170,215,255,0)');
+          c.fillStyle = gr;
+          c.fillRect(0, 0, w, h);
+        }, { srgb: true }),
+        transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.35,
+      }),
+    );
+    this.caseGlow.position.set(0, 2.98, -0.3);
+    g.add(this.caseGlow);
+    // spotlight on the case
+    this.caseSpot = new THREE.SpotLight(0xdfeeff, 260, 12, 0.32, 0.8, 1.6);
+    this.caseSpot.position.set(-4.4, 5.8, -0.4);
+    this.caseSpot.target.position.set(-5.0, W.floorY + 3.0, -2.5);
+    this.group.add(this.caseSpot, this.caseSpot.target);
+    // the real Diamond gets its own spot during the finale
+    this.finaleSpot = new THREE.SpotLight(0xcfe6ff, 0, 14, 0.3, 0.8, 1.4);
+    this.finaleSpot.position.set(0.5, 7.5, 5);
+    this.finaleSpot.target.position.set(0, 0.9, 0);
+    this.group.add(this.finaleSpot, this.finaleSpot.target);
+    this.group.add(g);
+  }
+
+  /** Put a gem object (built by the caller) in the case. */
+  setCaseGem(gem: THREE.Object3D) {
+    this.caseGem = gem;
+    gem.position.set(-5.0, W.floorY + 2.5, -2.5);
+    gem.scale.setScalar(0.62);
+    this.group.add(gem);
+  }
+
+  /** Owned diamonds leave the case: the lid lifts, the gem fades, the light goes out. */
+  setDiamondOwned(owned: boolean) {
+    this.caseOwned = owned;
+  }
+
+  /** Finale mood: 0 normal .. 1 the room is nearly dark; the Diamond's own spot comes up. */
+  setDim(d: number) {
+    this.dim = d;
+    this.applyDim();
+    this.finaleSpot.intensity = 520 * d;
+  }
+  private applyDim() {
+    const k = 1 - 0.86 * this.dim;
+    this.keyLight.intensity = this.keyBase * k;
+    this.hemi.intensity = 0.55 * (1 - 0.9 * this.dim);
+    this.rim.intensity = 1.5 * (1 - 0.7 * this.dim);
+    this.fillLight.intensity = 0.25 * (1 - 0.9 * this.dim);
   }
 
   /** A powerup just appeared: the magnet flares. */
@@ -533,15 +657,18 @@ export class World {
     g.add(key, key.target);
 
     const hemi = new THREE.HemisphereLight(0x8a96b0, 0x2a2118, 0.55);
+    this.hemi = hemi;
     g.add(hemi);
 
     const rim = new THREE.DirectionalLight(0x8fb0ff, 1.5);
     rim.position.set(8, 6, -6);
+    this.rim = rim;
     g.add(rim);
 
     // low warm bounce from the front so shadows aren't pitch black
     const fill = new THREE.DirectionalLight(0xffd9b0, 0.25);
     fill.position.set(2, 2, 10);
+    this.fillLight = fill;
     g.add(fill);
     return key;
   }
@@ -559,6 +686,17 @@ export class World {
       this.binShake = Math.max(0, this.binShake - dt * 2.2);
       this.bin.position.y = Math.sin(performance.now() * 0.06) * 0.04 * this.binShake;
     } else this.bin.position.y = 0;
+    // the case: gem spins; when owned the lid lifts and the light fades
+    this.caseOpen += ((this.caseOwned ? 1 : 0) - this.caseOpen) * (1 - Math.exp(-2.2 * dt));
+    this.caseLid.position.y = this.caseOpen * 1.5;
+    this.caseLid.visible = this.caseOpen < 0.98;
+    this.caseSpot.intensity = 260 * (1 - this.caseOpen) * (1 - 0.9 * this.dim);
+    (this.caseGlow.material as THREE.MeshBasicMaterial).opacity = 0.35 * (1 - this.caseOpen);
+    if (this.caseGem) {
+      this.caseGem.rotation.y = time * 0.5;
+      this.caseGem.position.y = W.floorY + 2.5 + Math.sin(time * 1.1) * 0.04 + this.caseOpen * 0.9;
+      this.caseGem.visible = this.caseOpen < 0.97;
+    }
     this.magnetPulse = Math.max(0, this.magnetPulse - dt * 1.4);
     this.magnetGlow.emissiveIntensity = 0.35 + this.magnetPulse * 4 + Math.sin(time * 3) * 0.08;
     if (this.neon) this.neon.color.setScalar(1.6 + Math.sin(time * 23) * 0.04 + (Math.sin(time * 1.3) > 0.97 ? -0.8 : 0));

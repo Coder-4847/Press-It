@@ -109,3 +109,42 @@ Passing all three is the test. The slow bound is informational (a player who ign
 
 ### Next: Phase 3 (the experience)
 Landing page with a live 3D press and stamped wordmark, one continuous camera move into the game, full HUD polish, the Diamond case + finale + stats screen, Prestige, onboarding hints, settings (reduced motion, low quality), proper mobile layout, hidden `?dev=1` panel.
+
+---
+
+## Phase 3: the experience — DONE (needs a human play-through)
+
+### What exists
+- **Title screen** (`src/ui/landing.ts`): the live 3D press behind the title, slowly crushing a loop of objects (a separate, scripted demo sim, so it never touches your save). The **PRESS IT** wordmark is stamped in by a hazard-striped steel plate (anticipation, slam, squash-and-spring, ink dust, camera shake, thud), then one big **PLAY** button (**CONTINUE** plus your stats for returning players). Below the fold: how it works (3 steps), the 12-object lineup as locked silhouettes (first four named, the rest `???`, The Diamond glowing), what you'll build, controls. Enter or Space also starts.
+- **One continuous camera move** into the game (`stage.setCameraBlend`, 2.3 s eased, no reload): the hero pose (lower, drifting) flies to the play framing while the title slides away, the real game takes over, and the HUD and upgrade panel ease in.
+- **The Diamond in a lit glass case** is in the room from the first frame (left of the press, own spotlight, slowly turning). When you buy it the lid lifts and the case goes dark; a Prestige closes it again.
+- **The finale** (`app.ts`, `config.ts → FINALE`): tension follows the Diamond's damage. The room goes dark, the music ducks to silence, a heartbeat starts (58→150 bpm) with a camera pulse on each beat, the camera pushes in, the HUD fades back, a cold spot lights the gem and its cracks glow and spread. Let go and everything eases back (damage heals). On the break: 0.5 s freeze + white flash, 160 slow-drifting shards of light, slow motion at 0.16× with the audio muffled, then the **stats screen** (time, objects crushed, money earned, overheats).
+- **Prestige** (`sim.prestigeReset`): restart with a permanent payout bonus (+50% per prestige, `ECON.prestigeBonus`) and a new press finish (Graphite, Chrome Plate, Deep Blue, Racing Green, Pearl; the press has its own paint so the rest of the shop keeps its orange). Or **Keep playing** (aims the next object at the best normal one, not another Diamond).
+- **Music** (`audio.ts`): a procedural minor-key score (pad, bass pulse, off-beat ticks, sparse plucks) that starts on Play and drops out in the finale. Plus heartbeat, finale break, stamp and a master low-pass that muffles slow motion.
+- **Onboarding**: three one-time hints (`1/3 how to press`, `2/3 what the heat means` when it first reaches ~48, `3/3 spend your cash` when you can afford the first upgrade, with the Force card pulsing). Touch devices get touch wording. Progress is stored in the save, and a returning player never sees them. A toast also tells you when you can first afford The Diamond.
+- **Pause and settings** (Esc / P / the gear): volume, music, mute, **reduced motion** (follows the OS setting by default: less shake, no freeze frames, flashes or slow motion, no landing sway) and **low quality** (no bloom or anti-aliasing, smaller shadows, applied live). Reset progress with a two-step confirm. All stored in the save.
+- **Mobile**: portrait framing fits the press between the money bar and the strip; the upgrade panel is a bottom sheet and the scene re-frames above it (the fog and far plane now follow the camera, which had made the scene vanish when the sheet opened); landscape phones get a compact strip and sheet; no horizontal scroll at 390×844, 844×390 and 820×1180.
+- **Hidden `?dev=1` panel** (backquote toggles): +money, unlock all, max upgrades, Diamond-ready, pick an object, trigger any powerup, heat 0/95, slow-mo, skip title, instant finale setup, wipe save, live fps. Not built at all without `?dev=1`.
+
+### Verified in a real browser (Chromium, software WebGL)
+- Title: stamp animation, Play, below-the-fold sections, Enter to start.
+- Full finale driven end to end: tension frames, freeze, slow motion, stats screen with real numbers; Prestige (state reset, 1.5× payout on the next break, new finish, case closes, new run plays) and Keep playing.
+- Pause (sim really stops), each setting, dev panel present only with `?dev=1`, all three hints in order with the nudge and the save bit, OS reduced-motion honoured on first load.
+- Phase 2 regressions re-run (shop clicks, hold-to-buy, orb, saves, corrupt saves, throwing storage).
+- 56 tests pass (7 new for Prestige, payout stacking, save fields, resend); the balance bot still passes (61.6 min).
+- No console errors in any of the above.
+
+### NOT verified / known gaps (be honest)
+- **No real-GPU frame rate.** Software GL runs this at ~2 fps; everything timed was driven by the deterministic stepper or GSAP on the wall clock. The finale adds a spotlight, a camera move and ~160 extra particles; Phase 4 must profile it on hardware.
+- **Sound has still never been heard**, including the new music, heartbeat and finale. It runs without errors only. Levels are a first guess.
+- **GSAP lag smoothing** is on in normal play (so a hitchy machine doesn't see animations jump) and off only in dev/test runs.
+- The finale's timing (freeze 0.5 s, slow-mo 2.6 s, stats at 3.6 s) and the Prestige numbers are unplayed guesses.
+- The post-prestige economy isn't balanced by the bot (it only models prestige 0). A +50% payout per prestige makes run 2 faster; tune `ECON.prestigeBonus` after playing.
+- The title's wordmark overlaps the press head in the hero shot (readable, deliberate), but I haven't tuned it at every aspect ratio.
+- Hint pill can overlap the top of the press on phones (it's transient).
+
+### Dev hooks
+`?dev=1` skips the title (`?landing=1` forces it), builds the dev panel and exposes `window.__press` (`real`, `sim`, `fin`, `tension`, `settings`, `hints`, `devFinale()`, `devAdvance()`, `pause()`). `?play=1` skips the title without dev. `?hooks=1` exposes `__press` without the panel. `?fresh=1` ignores and never writes the save.
+
+### Next: Phase 4 (polish and deploy)
+Play the whole game and rank what feels cheap; fix timing, lighting, materials, particles, audio mix, spacing; profile on real hardware (merge static meshes, check the finale); break it (spam input, tab switches, reload mid-powerup/finale, corrupt saves); favicon, social preview image, README; GitHub Actions deploy to Pages and verify the live URL.

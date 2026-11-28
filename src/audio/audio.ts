@@ -30,6 +30,14 @@ export class AudioEngine {
   ctx: AudioContext | null = null;
   private master!: GainNode;
   private sfx!: GainNode;
+  private muffle!: BiquadFilterNode;
+  private musicGain!: GainNode;
+  private musicLevel = 0.55;
+  private musicDuck = 0;
+  private musicOn = false;
+  private musicTimer: number | undefined;
+  private nextBeat = 0;
+  private beatIdx = 0;
   private noiseBuf!: AudioBuffer;
   private volume = CONFIG.audio.masterVolume;
   private muted = false;
@@ -103,7 +111,16 @@ export class AudioEngine {
     comp.release.value = 0.2;
     this.sfx = c.createGain();
     this.sfx.gain.value = 1;
-    this.sfx.connect(comp);
+    // master low-pass: opens fully normally, closes during slow motion
+    this.muffle = c.createBiquadFilter();
+    this.muffle.type = 'lowpass';
+    this.muffle.frequency.value = 20000;
+    this.muffle.Q.value = 0.5;
+    this.sfx.connect(this.muffle);
+    this.muffle.connect(comp);
+    this.musicGain = c.createGain();
+    this.musicGain.gain.value = 0;
+    this.musicGain.connect(this.sfx);
     comp.connect(this.master);
     this.master.connect(c.destination);
 
@@ -701,5 +718,156 @@ export class AudioEngine {
     this.hum.over.gain.setTargetAtTime(over ? 0.05 : 0, t, 0.15);
     this.hum.nitro.gain.setTargetAtTime(nitro ? 0.06 : 0, t, 0.15);
     this.hum.cool.gain.setTargetAtTime(cool ? 0.035 : 0, t, 0.25);
+  }
+
+  // ---------------------------------------------------------------- music
+  /** A slow, procedural industrial score: a minor-key pad, a soft bass pulse and sparse plucks. */
+  startMusic() {
+    const c = this.ctx;
+    if (!c || this.musicOn) return;
+    this.musicOn = true;
+    this.nextBeat = c.currentTime + 0.2;
+    this.beatIdx = 0;
+    this.applyMusic();
+    this.musicTimer = window.setInterval(() => this.scheduleMusic(), 120);
+  }
+  stopMusic() {
+    this.musicOn = false;
+    window.clearInterval(this.musicTimer);
+  }
+  setMusicLevel(v: number) {
+    this.musicLevel = v;
+    this.applyMusic();
+  }
+  /** 0..1: how much the music is pulled down (1 = silent). Used by the finale. */
+  setMusicDuck(d: number) {
+    this.musicDuck = d;
+    this.applyMusic();
+  }
+  private applyMusic() {
+    if (!this.ctx || !this.musicGain) return;
+    this.musicGain.gain.setTargetAtTime(this.musicLevel * 0.55 * (1 - this.musicDuck), this.ctx.currentTime, this.musicDuck > 0.5 ? 0.25 : 0.6);
+  }
+  /** 0..1: close the master low-pass for slow motion. */
+  setMuffle(m: number) {
+    if (!this.ctx) return;
+    this.muffle.frequency.setTargetAtTime(20000 * Math.pow(0.03, m), this.ctx.currentTime, 0.08);
+  }
+
+  private scheduleMusic() {
+    const c = this.ctx;
+    if (!c || !this.musicOn) return;
+    const BEAT = 60 / 84;
+    const chords = [
+      [110, 130.81, 164.81, 220], // Am
+      [87.31, 110, 130.81, 164.81], // Fmaj7
+      [130.81, 164.81, 196, 261.63], // C
+      [98, 123.47, 146.83, 196], // G
+    ];
+    while (this.nextBeat < c.currentTime + 0.5) {
+      const t = this.nextBeat;
+      const beat = this.beatIdx;
+      const bar = Math.floor(beat / 4);
+      const chord = chords[Math.floor(bar / 2) % 4];
+      // pad: re-struck every two bars with a long swell
+      if (beat % 8 === 0) {
+        for (const f of chord) {
+          for (const det of [-7, 7]) {
+            const o = c.createOscillator();
+            o.type = 'sawtooth';
+            o.frequency.value = f;
+            o.detune.value = det;
+            const lp = c.createBiquadFilter();
+            lp.type = 'lowpass';
+            lp.frequency.setValueAtTime(260, t);
+            lp.frequency.linearRampToValueAtTime(720, t + BEAT * 4);
+            lp.frequency.linearRampToValueAtTime(240, t + BEAT * 8);
+            const g = c.createGain();
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.linearRampToValueAtTime(0.028, t + BEAT * 3);
+            g.gain.linearRampToValueAtTime(0.0001, t + BEAT * 8.2);
+            o.connect(lp).connect(g).connect(this.musicGain);
+            o.start(t);
+            o.stop(t + BEAT * 8.4);
+          }
+        }
+      }
+      // bass pulse on 1 and 3
+      if (beat % 2 === 0) {
+        const o = c.createOscillator();
+        o.type = 'sine';
+        o.frequency.value = chord[0] / 2;
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + BEAT * 1.6);
+        o.connect(g).connect(this.musicGain);
+        o.start(t);
+        o.stop(t + BEAT * 1.7);
+      }
+      // quiet ticks on the off-beats
+      if (beat % 2 === 1) {
+        const src = c.createBufferSource();
+        src.buffer = this.noiseBuf;
+        const hp = c.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 7000;
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.03, t + 0.005);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+        src.connect(hp).connect(g).connect(this.musicGain);
+        src.start(t, Math.random());
+        src.stop(t + 0.08);
+      }
+      // sparse plucks, an octave or two up
+      if (Math.random() < 0.3) {
+        const f = chord[Math.floor(Math.random() * chord.length)] * (Math.random() < 0.5 ? 2 : 4);
+        const o = c.createOscillator();
+        o.type = 'triangle';
+        o.frequency.value = f;
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.05, t + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+        o.connect(g).connect(this.musicGain);
+        o.start(t);
+        o.stop(t + 1);
+      }
+      this.beatIdx++;
+      this.nextBeat += BEAT / 2; // eighth notes
+    }
+  }
+
+  // ---------------------------------------------------------------- the finale + landing
+  /** One heartbeat (lub-dub). intensity 0..1. */
+  heartbeat(intensity: number) {
+    const i = 0.25 + 0.75 * Math.min(1, intensity);
+    this.tone(54, 0.2, 'sine', 0.7 * i, { slide: 0.55 });
+    this.noise(0.09, { type: 'lowpass', f0: 240, f1: 80, gain: 0.3 * i });
+    this.tone(48, 0.18, 'sine', 0.5 * i, { slide: 0.6, delay: 0.17 });
+  }
+
+  /** The instant the Diamond goes: a held breath, a crack, then everything at once. */
+  finaleBreak() {
+    this.tone(34, 2.4, 'sine', 0.9, { slide: 0.5 });
+    this.noise(1.6, { type: 'lowpass', f0: 5200, f1: 80, gain: 0.7, q: 0.5 });
+    [1568, 2093, 2637, 3136, 4186, 5274].forEach((f, i) => this.tone(f, 2.2, 'sine', 0.06, { delay: 0.1 + i * 0.09 }));
+    this.noise(2.2, { type: 'highpass', f0: 6000, f1: 11000, gain: 0.12, attack: 0.3, delay: 0.2 });
+    // a chord opens up under it as the music returns
+    [220, 277, 330, 440].forEach((f) => this.tone(f, 4, 'triangle', 0.05, { attack: 0.8, delay: 0.4 }));
+  }
+
+  /** The wordmark slamming onto the landing page. */
+  stamp() {
+    this.tone(70, 0.4, 'sine', 0.8, { slide: 0.4 });
+    this.noise(0.2, { type: 'lowpass', f0: 1800, f1: 120, gain: 0.55 });
+    this.tone(420, 0.35, 'triangle', 0.12, { slide: 0.85 });
+    this.tone(1250, 0.2, 'sine', 0.05);
+  }
+
+  /** Soft panel open/close tick. */
+  tick() {
+    this.tone(520, 0.05, 'triangle', 0.06);
   }
 }

@@ -368,3 +368,89 @@ describe('save system', () => {
     expect(SAVE_KEY).toBe('pressit.save');
   });
 });
+
+describe('Prestige', () => {
+  it('resets the run but keeps (and counts) the prestige', () => {
+    const sim = ready(0);
+    sim.money = 5e6;
+    sim.levels.force = 9;
+    sim.unlocked.fill(true);
+    sim.crushed = 40; sim.earned = 99999; sim.overheats = 3;
+    const ev = sim.prestigeReset();
+    expect(ev.some((e) => e.type === 'prestige')).toBe(true);
+    expect(sim.prestige).toBe(1);
+    expect(sim.money).toBe(0);
+    expect(sim.levels.force).toBe(0);
+    expect(sim.unlocked.filter(Boolean).length).toBe(1);
+    expect([sim.crushed, sim.earned, sim.overheats, sim.playTime]).toEqual([0, 0, 0, 0]);
+    expect(sim.heat).toBe(0);
+    expect(sim.locked).toBe(false);
+    // and the next object rolls in
+    run(sim, CONFIG.flow.spawnDelay + CONFIG.flow.rollInTime + 0.3);
+    expect(sim.phase).toBe('ready');
+    expect(sim.objIndex).toBe(0);
+  });
+
+  it('adds a permanent payout multiplier per prestige', () => {
+    expect(deriveStats(emptyLevels(), 0).payoutMult).toBeCloseTo(ECON.payoutMult);
+    expect(deriveStats(emptyLevels(), 2).payoutMult).toBeCloseTo(ECON.payoutMult * (1 + 2 * ECON.prestigeBonus));
+    const sim = ready(0);
+    sim.prestigeReset();
+    run(sim, CONFIG.flow.spawnDelay + CONFIG.flow.rollInTime + 0.3);
+    const ev = run(sim, 4, true);
+    const brk = ev.find((e) => e.type === 'break') as Extract<SimEvent, { type: 'break' }>;
+    expect(brk.payout).toBe(Math.round(OBJECTS[0].payout * (1 + ECON.prestigeBonus)));
+  });
+
+  it('stacks with upgrades and survives buying', () => {
+    const sim = ready(0);
+    sim.prestigeReset();
+    sim.money = 1e6;
+    sim.buyUpgrade('appraiser');
+    expect(sim.stats.payoutMult).toBeCloseTo(1.12 * (1 + ECON.prestigeBonus));
+  });
+
+  it('persists through the save', () => {
+    const sim = ready(0);
+    sim.prestige = 3;
+    sim.beaten = 4;
+    const sv = parseSave(JSON.stringify(sim.toSave()));
+    expect(sv.prestige).toBe(3);
+    const sim2 = new Sim(0, { save: sv, powerups: false });
+    expect(sim2.prestige).toBe(3);
+    expect(sim2.stats.payoutMult).toBeCloseTo(1 + 3 * ECON.prestigeBonus);
+  });
+
+  it('breaking the Diamond counts it', () => {
+    const sim = ready(OBJECTS.length - 1);
+    sim.stats.force = 12000;
+    run(sim, 4, true);
+    expect(sim.beaten).toBe(1);
+  });
+
+  it('resend re-announces the current object only when one is on the belt', () => {
+    const sim = ready(2);
+    expect(sim.resend()).toEqual([{ type: 'spawn', objIndex: 2, golden: false }]);
+    sim.toughnessLeft = 0.01;
+    run(sim, 1, true);
+    expect(sim.phase).toBe('away');
+    expect(sim.resend()).toEqual([]);
+  });
+});
+
+describe('settings in the save', () => {
+  it('defaults and clamps the new fields', () => {
+    const d = defaultSave();
+    expect(d.reducedMotion).toBeNull();
+    expect(d.lowQuality).toBe(false);
+    expect(d.hints).toBe(0);
+    const s = sanitize({ music: 5, reducedMotion: 'yes', lowQuality: true, hints: 9999, prestige: -2, beaten: 1.7 });
+    expect(s.music).toBe(1);
+    expect(s.reducedMotion).toBeNull();
+    expect(s.lowQuality).toBe(true);
+    expect(s.hints).toBe(255);
+    expect(s.prestige).toBe(0);
+    expect(s.beaten).toBe(1);
+    expect(sanitize({ reducedMotion: false }).reducedMotion).toBe(false);
+  });
+});

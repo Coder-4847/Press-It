@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { CONFIG } from '../config';
+import { CONFIG, FINALE } from '../config';
 import { makeEnvironment } from './materials';
 
 const GradeShader = {
@@ -91,7 +91,17 @@ export class Stage {
 
   /** Width (px) of UI covering the right side of the canvas; the scene re-centres in what's left. */
   private panelPx = 0;
+  private bottomPx = 0;
+  private topPx = 0;
   private pointScale = 600;
+  /** 0..1: landing-page hero pose (closer, lower, drifting). Tweened to 0 on Play. */
+  landing = 0;
+  /** 0..1: finale tension. Pushes the camera in on the Diamond. */
+  tension = 0;
+  /** Camera shake multiplier (reduced motion lowers it). */
+  motion = 1;
+  private focus = new THREE.Vector3(0, 0.95, 0);
+  private sway = 0;
 
   resize() {
     const w = Math.max(2, this.canvas.clientWidth);
@@ -110,10 +120,38 @@ export class Stage {
   }
 
   /** Cheap: reframe without touching render targets (safe to call every frame while animating). */
-  setPanelOffset(px: number) {
-    if (Math.abs(px - this.panelPx) < 0.01) return;
-    this.panelPx = px;
+  setPanelOffset(right: number, bottom = this.bottomPx, top = this.topPx) {
+    if (Math.abs(right - this.panelPx) + Math.abs(bottom - this.bottomPx) + Math.abs(top - this.topPx) < 0.01) return;
+    this.panelPx = right;
+    this.bottomPx = bottom;
+    this.topPx = top;
     this.updateCamera();
+  }
+
+  /** Landing blend and finale tension are animated from outside; reframe when they change. */
+  setCameraBlend(landing: number, tension: number) {
+    if (Math.abs(landing - this.landing) < 1e-4 && Math.abs(tension - this.tension) < 1e-4) return;
+    this.landing = landing;
+    this.tension = tension;
+    this.updateCamera();
+  }
+
+  /** Room mood for the finale: 0 normal .. 1 almost dark with a heavy vignette. */
+  setMood(dim: number) {
+    this.scene.environmentIntensity = 0.7 * (1 - 0.82 * dim);
+    this.renderer.toneMappingExposure = 1.05 * (1 - 0.4 * dim);
+    this.grade.uniforms.uVig.value = 0.55 + 0.42 * dim;
+  }
+
+  setLowQuality(low: boolean) {
+    this.opts.low = low;
+    this.bloom.enabled = !low;
+    const samples = low ? 0 : 4;
+    for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      rt.samples = samples;
+      rt.dispose();
+    }
+    this.resize();
   }
 
   private updateCamera() {
@@ -123,21 +161,39 @@ export class Stage {
     const tan = Math.tan(THREE.MathUtils.degToRad(C.fov) / 2);
     // fit the framed region into the part of the screen the UI leaves free
     const freeW = Math.max(120, w - this.panelPx);
-    const fitAspect = freeW / h;
-    const distH = C.fitHeight / 2 / tan;
-    const portrait = fitAspect < 0.9;
+    const freeH = Math.max(120, h - this.bottomPx - this.topPx);
+    const portrait = freeW / freeH < 0.9;
+    const distH = (C.fitHeight * (h / freeH)) / (2 * tan);
     const fitW = portrait ? C.portraitWidth : C.fitWidth;
     const cx = portrait ? C.portraitCenterX : C.centerX;
-    const distW = fitW / 2 / (tan * fitAspect);
-    const dist = Math.max(distH, distW);
-    const pitch = THREE.MathUtils.degToRad(C.pitchDeg);
+    const distW = (fitW * h) / (2 * tan * freeW);
+    let dist = Math.max(distH, distW);
+    let pitch = THREE.MathUtils.degToRad(C.pitchDeg);
+    const L = this.landing;
+    const T = this.tension;
     const cy = C.centerY + C.yShift;
-    this.look.set(cx, cy, 0);
-    this.baseCam.set(cx, cy + Math.sin(pitch) * dist, Math.cos(pitch) * dist);
+    // landing hero pose: closer, a touch lower, a little off-centre
+    dist *= 1 - 0.04 * L;
+    pitch = THREE.MathUtils.lerp(pitch, THREE.MathUtils.degToRad(9), L);
+    // finale: push in on the Diamond
+    dist *= 1 - FINALE.pushIn * T;
+    pitch = THREE.MathUtils.lerp(pitch, THREE.MathUtils.degToRad(8), T);
+    this.look.set(cx - 0.3 * L, cy + 0.45 * L, 0);
+    this.look.lerp(this.focus, Math.min(1, T * 0.85));
+    this.baseCam.set(this.look.x, this.look.y + Math.sin(pitch) * dist, Math.cos(pitch) * dist);
+    // fog and far plane follow the camera so a far-away framing (bottom sheet open) never fades to black
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = dist + 8;
+      this.scene.fog.far = dist + 32;
+    }
+    this.camera.far = dist + 70;
     this.camera.position.copy(this.baseCam);
     this.camera.lookAt(this.look);
-    if (this.panelPx > 0.5) this.camera.setViewOffset(w, h, this.panelPx / 2, 0, w, h);
+    const offX = this.panelPx / 2;
+    const offY = (this.bottomPx - this.topPx) / 2 - L * 0.21 * h;
+    if (Math.abs(offX) > 0.5 || Math.abs(offY) > 0.5) this.camera.setViewOffset(w, h, offX, offY, w, h);
     else this.camera.clearViewOffset();
+    this.camera.fov = C.fov * (1 - 0.1 * T);
     this.camera.updateProjectionMatrix();
     (this.grade.uniforms.uAspect as { value: number }).value = this.camera.aspect;
     this.onResize(this.pointScale);
@@ -145,11 +201,11 @@ export class Stage {
 
   /** Add camera trauma (0..1). Shake amplitude goes with trauma squared. */
   shake(amount: number) {
-    this.trauma = Math.min(1, Math.max(this.trauma, amount));
+    this.trauma = Math.min(1, Math.max(this.trauma, amount * this.motion));
   }
   rumble(amount: number) {
     // sustained low-level shake while crushing; never lowers existing trauma
-    this.trauma = Math.max(this.trauma, Math.min(0.3, amount));
+    this.trauma = Math.max(this.trauma, Math.min(0.3, amount) * this.motion);
   }
 
   setGrade(heat01: number, flash: number, flashColor?: THREE.Color) {
@@ -166,8 +222,9 @@ export class Stage {
     const t = this.shakeT;
     const nx = Math.sin(t * 1.3) + Math.sin(t * 2.7 + 1.2) * 0.5;
     const ny = Math.sin(t * 1.7 + 2.1) + Math.sin(t * 3.1) * 0.5;
-    this.camera.position.set(this.baseCam.x + nx * a, this.baseCam.y + ny * a, this.baseCam.z);
-    this.camera.lookAt(this.look.x + nx * a * 0.3, this.look.y + ny * a * 0.3, this.look.z);
+    this.sway = Math.sin(time * 0.22) * 0.8 * this.landing;
+    this.camera.position.set(this.baseCam.x + nx * a + this.sway, this.baseCam.y + ny * a + Math.sin(time * 0.31) * 0.12 * this.landing, this.baseCam.z);
+    this.camera.lookAt(this.look.x + nx * a * 0.3 + this.sway * 0.2, this.look.y + ny * a * 0.3, this.look.z);
     this.camera.rotateZ(Math.sin(t * 0.9) * a * 0.02);
   }
 

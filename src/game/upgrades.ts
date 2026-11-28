@@ -55,7 +55,7 @@ export const defaultStats = (): PressStats => ({
   autoForce: 0, binBonus: 0, magnetInterval: 1, magnetDuration: 1,
 });
 
-export function deriveStats(l: Levels): PressStats {
+export function deriveStats(l: Levels, prestige = 0): PressStats {
   return {
     force: Math.pow(FX.forcePerLevel, l.force),
     lowerSpeed: 1 + FX.speedPerLevel * l.speed,
@@ -63,7 +63,7 @@ export function deriveStats(l: Levels): PressStats {
     coolMult: 1 + FX.coolPerLevel * l.cooling,
     heatMult: 1 - FX.heatPerLevel * l.cooling,
     damageMult: 1 + FX.platePerLevel * l.plate,
-    payoutMult: ECON.payoutMult * (1 + FX.appraiserPerLevel * l.appraiser) * (1 + FX.workshopPerLevel * l.workshop),
+    payoutMult: ECON.payoutMult * (1 + FX.appraiserPerLevel * l.appraiser) * (1 + FX.workshopPerLevel * l.workshop) * (1 + ECON.prestigeBonus * prestige),
     autoForce: l.auto > 0 ? FX.autoForce[Math.min(l.auto, FX.autoForce.length) - 1] : 0,
     binBonus: FX.binPerLevel * l.bin,
     magnetInterval: Math.max(0.35, 1 - FX.magnetFreqPerLevel * l.magnet),

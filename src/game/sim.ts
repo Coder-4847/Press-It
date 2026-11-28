@@ -26,7 +26,8 @@ export type SimEvent =
   | { type: 'powerupExpire'; id: number }
   | { type: 'powerupStart'; kind: PowerupId; duration: number }
   | { type: 'powerupEnd'; kind: PowerupId }
-  | { type: 'cashCrate'; amount: number };
+  | { type: 'cashCrate'; amount: number }
+  | { type: 'prestige'; count: number };
 
 export interface Pending {
   id: number;
@@ -108,6 +109,9 @@ export class Sim {
   earned = 0;
   overheats = 0;
   playTime = 0;
+  /** Times the Diamond has been broken and the run restarted. */
+  prestige = 0;
+  beaten = 0;
 
   private events: SimEvent[] = [];
 
@@ -123,7 +127,9 @@ export class Sim {
       this.earned = sv.earned;
       this.overheats = sv.overheats;
       this.playTime = sv.playTime;
-      this.stats = deriveStats(this.levels);
+      this.prestige = sv.prestige;
+      this.beaten = sv.beaten;
+      this.stats = deriveStats(this.levels, this.prestige);
       startIndex = sv.selected;
     }
     this.selectedIndex = startIndex;
@@ -139,6 +145,7 @@ export class Sim {
     return {
       v: 1, money: Math.floor(this.money), levels: { ...this.levels }, unlocked: [...this.unlocked], selected: this.selectedIndex,
       crushed: this.crushed, earned: this.earned, overheats: this.overheats, playTime: this.playTime, volume, muted, savedAt: 0,
+      prestige: this.prestige, beaten: this.beaten, music: 0.55, reducedMotion: null, lowQuality: false, hints: 0,
     };
   }
 
@@ -194,6 +201,46 @@ export class Sim {
     this.events.push({ type: 'spawn', objIndex: index, golden: this.goldenActive });
   }
 
+  /** Re-announce the current object so a renderer that just attached can build it. */
+  resend(): SimEvent[] {
+    return this.phase === 'away' ? [] : [{ type: 'spawn', objIndex: this.objIndex, golden: this.goldenActive }];
+  }
+
+  /**
+   * Break the Diamond, then start over: everything resets except a permanent payout bonus
+   * (and the fact you've done it). Returns the events the renderer needs.
+   */
+  prestigeReset(): SimEvent[] {
+    this.prestige++;
+    this.money = 0;
+    this.levels = emptyLevels();
+    this.stats = deriveStats(this.levels, this.prestige);
+    this.unlocked = OBJECTS.map((_, i) => i === 0);
+    this.crushed = 0;
+    this.earned = 0;
+    this.overheats = 0;
+    this.playTime = 0;
+    this.heat = 0;
+    this.locked = false;
+    this.binCount = 0;
+    this.cycleEarned = 0;
+    this.goldenQueued = false;
+    this.goldenActive = false;
+    this.noHeatT = 0;
+    for (const k of Object.keys(this.active) as PowerupId[]) this.active[k] = 0;
+    this.pending = [];
+    this.selectedIndex = 0;
+    this.retracting = true;
+    this.phase = 'away';
+    this.awayT = 0;
+    this.awayLen = CONFIG.flow.spawnDelay;
+    this.contact = false;
+    this.events.push({ type: 'prestige', count: this.prestige });
+    const out = this.events;
+    this.events = [];
+    return out;
+  }
+
   /** Pick which object to crush next. An untouched current object is swapped out at once. */
   select(index: number): boolean {
     if (index < 0 || index >= OBJECTS.length || !this.unlocked[index]) return false;
@@ -228,7 +275,7 @@ export class Sim {
     if (c === null || this.money < c) return false;
     this.money -= c;
     this.levels[id]++;
-    this.stats = deriveStats(this.levels);
+    this.stats = deriveStats(this.levels, this.prestige);
     this.events.push({ type: 'purchase', id, level: this.levels[id] });
     return true;
   }
@@ -473,6 +520,7 @@ export class Sim {
       this.binCount++;
     }
     this.crushed++;
+    if (def.finale) this.beaten++;
     this.events.push({ type: 'break', objIndex: this.objIndex, payout, risk, heat: this.heat, golden, goldRush, finale: !!def.finale });
     if (this.binCount >= ECON.binBreaks) {
       const bonus = Math.round(this.cycleEarned * this.stats.binBonus);

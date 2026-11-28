@@ -134,6 +134,35 @@ export const ECON = {
   unlockExp: 0.1,
   /** The bin empties every N crushed objects. */
   binBreaks: 8,
+  /** Each Prestige adds this much to the permanent payout multiplier (×(1 + bonus × prestige)). */
+  prestigeBonus: 0.5,
+};
+
+/** Press paint jobs, unlocked one per Prestige (index = prestige count, wrapping). */
+export const FINISHES = [
+  { name: 'Safety Orange', color: 0xd9500e, metalness: 0.2, roughness: 0.45 },
+  { name: 'Graphite', color: 0x2d3136, metalness: 0.75, roughness: 0.38 },
+  { name: 'Chrome Plate', color: 0xcdd3d9, metalness: 1, roughness: 0.14 },
+  { name: 'Deep Blue', color: 0x1c4a8c, metalness: 0.5, roughness: 0.32 },
+  { name: 'Racing Green', color: 0x1d6a47, metalness: 0.5, roughness: 0.32 },
+  { name: 'Pearl', color: 0xe8e4dc, metalness: 0.3, roughness: 0.3 },
+];
+
+/** The Diamond finale: how the tension builds and how the break plays out. */
+export const FINALE = {
+  /** how quickly the mood follows the Diamond's damage (per second, in and out) */
+  tensionIn: 2.4,
+  tensionOut: 1.3,
+  /** how dark the room gets at full tension (0..1) */
+  dim: 0.84,
+  /** camera push-in at full tension (fraction of distance removed) */
+  pushIn: 0.42,
+  freezeMs: 500,
+  slowScale: 0.16,
+  slowSeconds: 2.6,
+  /** seconds after the break before the stats screen appears */
+  statsDelay: 3.6,
+  heartbeatBpm: [58, 150] as [number, number],
 };
 
 export const CONFIG = {
@@ -208,8 +237,8 @@ export const CONFIG = {
     centerY: 2.85,
     fitWidth: 13.6,
     // portrait phones: frame just the press and the front of the bin
-    portraitWidth: 9.8,
-    portraitCenterX: 1.2,
+    portraitWidth: 10.8,
+    portraitCenterX: 1.35,
     fitHeight: 9.3,
     // vertical bias so HUD (top bar / bottom strip) doesn't cover the press
     yShift: 0,
