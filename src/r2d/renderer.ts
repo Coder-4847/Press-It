@@ -60,6 +60,9 @@ export class Renderer2D {
   private wiped = false;
   private lostAt = 0;
   private swaps = 0;
+  private probe: Ctx | null = null;
+  private probeAt = 0;
+  private black = 0;
   readonly bits = new Bits(GEO);
   dpr = 1;
   w = 1;
@@ -97,6 +100,47 @@ export class Renderer2D {
     this.grainPat = this.g.createPattern(this.grain, 'repeat');
   }
 
+  /** Swap in a brand new canvas over the old one. */
+  freshScreen() {
+    const c = document.createElement('canvas');
+    c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+    if (this.screen !== this.canvas) this.screen.remove();
+    this.canvas.after(c);
+    this.screen = c;
+    this.attach();
+    this.resize();
+  }
+
+  private startOver(software: boolean) {
+    this.lostAt = 0;
+    canvasLoss.software = software;
+    this.freshScreen();
+    this.bits.remake();
+    this.wiped = true;
+  }
+
+  /** Look at what was really drawn: a canvas can go black without the browser saying so. */
+  private checkPicture() {
+    const now = performance.now();
+    if (now < this.probeAt) return;
+    this.probeAt = now + 1500;
+    if (!this.probe) {
+      const c = document.createElement('canvas');
+      c.width = 16;
+      c.height = 9;
+      this.probe = c.getContext('2d', { willReadFrequently: true });
+    }
+    const p = this.probe;
+    if (!p) return;
+    p.clearRect(0, 0, 16, 9);
+    p.drawImage(this.screen, 0, 0, 16, 9);
+    const d = p.getImageData(0, 0, 16, 9).data;
+    this.black = d.some((v, i) => i % 4 !== 3 && v > 3) ? 0 : this.black + 1;
+    if (this.black < 2) return;
+    this.black = 0;
+    this.startOver(true);
+  }
+
   /** Recover from lost graphics memory. False while there's nothing to draw on. */
   private heal(): boolean {
     const gone = (g: Ctx | null | undefined) => !!g?.isContextLost?.();
@@ -104,18 +148,8 @@ export class Renderer2D {
       const now = performance.now();
       this.lostAt ||= now;
       if (now - this.lostAt < 1200) return false;
-      // the browser isn't giving it back: start again on a new canvas, the second time without the GPU
-      this.lostAt = 0;
-      canvasLoss.software = ++this.swaps > 1;
-      const c = document.createElement('canvas');
-      c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
-      if (this.screen !== this.canvas) this.screen.remove();
-      this.canvas.after(c);
-      this.screen = c;
-      this.attach();
-      this.resize();
-      this.bits.remake();
-      this.wiped = true;
+      // the browser isn't giving it back: start again, the second time without the GPU
+      this.startOver(++this.swaps > 1);
     }
     this.lostAt = 0;
     if (this.wiped) {
@@ -382,6 +416,7 @@ export class Renderer2D {
       g.fillRect(0, 0, this.w, this.h);
       g.globalCompositeOperation = 'source-over';
     }
+    this.checkPicture();
   }
 
   private drawView(g: Ctx, v: ItemView, time: number) {

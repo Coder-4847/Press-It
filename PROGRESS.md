@@ -249,3 +249,5 @@ Feedback from the owner: crushing doesn't look realistic or normal.
 **Cloud saves (CrazyGames build only).** Progress goes through the SDK's data module, falling back to the browser if the site can't be reached within 5 seconds. Tested against a stand-in, not the real SDK.
 
 **Black screen in the CrazyGames preview.** The scene was black while the panels still drew. Reproduced by making the browser drop its graphics memory: the cached background was never redrawn. The renderer now rebuilds it, and moves to a fresh canvas if the browser doesn't give the old one back.
+
+The black screen was reported again in the CrazyGames preview, so the game now also checks the drawn picture itself every 1.5 s and starts a new canvas if it's black, and uses a fresh canvas after 15 s or more in a background tab. **Not confirmed** on the owner's computer.

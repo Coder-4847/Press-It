@@ -101,6 +101,7 @@ export class App {
   private fpsT = 0;
   private shopT = 0;
   private saveT = 0;
+  private hiddenAt = 0;
   private demoIdx = 0;
   fps = 60;
 
@@ -218,13 +219,15 @@ export class App {
     new ResizeObserver(onResize).observe(canvas);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
+        this.hiddenAt = performance.now();
         this.pressSources.clear();
         this.pressing = false;
         this.audio.suspend();
         this.save();
       } else {
         this.last = performance.now();
-        this.r.invalidate();
+        if (performance.now() - this.hiddenAt > 15000) this.r.freshScreen();
+        else this.r.invalidate();
         if (!this.paused) this.audio.resume();
       }
     });
