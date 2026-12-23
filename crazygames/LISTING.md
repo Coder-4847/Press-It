@@ -8,6 +8,9 @@
 | Title | Press It |
 | Category | Clicker / idle (or the closest they offer) |
 | Tags | clicker, idle, satisfying, crushing, upgrade, 2D, mobile |
+| Game engine | HTML5 |
+| Progress save | Yes, using the Data Module from the CrazyGames SDK |
+| Options | Mobile: yes. Multiplayer: no. Muting through the SDK: yes |
 | Orientation | Both; works on desktop and mobile |
 
 ## Description

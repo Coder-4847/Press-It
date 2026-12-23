@@ -8,7 +8,7 @@ import '@fontsource/caveat/700.css';
 import './style.css';
 import { gsap } from 'gsap';
 import { App } from './app';
-import { ON_CRAZYGAMES } from './platform';
+import { ON_CRAZYGAMES, platform } from './platform';
 import { mountDevPanel } from './ui/devPanel';
 
 const params = new URLSearchParams(location.search);
@@ -26,6 +26,8 @@ function canvasOk() {
 if (!canvasOk()) {
   document.body.innerHTML = '<p style="color:#efe6cf;font:600 20px sans-serif;padding:40px;text-align:center">Press It needs a browser with canvas support.</p>';
 } else {
+  // the site's cloud save has to be ready before the game reads it
+  await platform.init();
   const dev = params.get('dev') === '1';
   // GSAP slows animations down when frames take >500 ms; in test/dev runs keep them on the wall clock
   if (dev || params.get('hooks') === '1') gsap.ticker.lagSmoothing(0);

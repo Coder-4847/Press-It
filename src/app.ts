@@ -175,7 +175,7 @@ export class App {
       this.siteMuted = m;
       this.applySettings();
     };
-    void platform.init();
+    platform.syncMute();
     this.settingsMenu = new SettingsMenu(this.appRoot, this.settings, {
       onChange: (v) => this.updateSettings(v, true),
       onResume: () => this.setPaused(false),

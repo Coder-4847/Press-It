@@ -245,3 +245,5 @@ Feedback from the owner: crushing doesn't look realistic or normal.
 
 **NOT verified**
 - The real CrazyGames SDK (only runs on their site), real phones and GPUs, and nobody has listened to the sound.
+
+**Cloud saves (CrazyGames build only).** Progress goes through the SDK's data module, falling back to the browser if the site can't be reached within 5 seconds. Tested against a stand-in, not the real SDK.
