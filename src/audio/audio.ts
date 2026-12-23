@@ -2,7 +2,7 @@ import type { ObjectKind } from '../config';
 import { CONFIG } from '../config';
 import type { Material } from '../r2d/bits';
 import { barSeconds, stepTime, TUNES } from './music';
-import { INSTRUMENTS, roomImpulse, SFX, SR, type Buf, type InstrumentName, type SfxName } from './synth';
+import { INSTRUMENTS, resample, roomImpulse, SFX, SR, type Buf, type InstrumentName, type SfxName } from './synth';
 
 type Dest = AudioNode;
 
@@ -259,8 +259,8 @@ export class AudioEngine {
     this.room = c.createGain();
     this.musicRoom = c.createGain();
     const conv = c.createConvolver();
-    const [l, r] = roomImpulse(Math.random);
-    const ir = c.createBuffer(2, l.length, SR);
+    const [l, r] = roomImpulse(Math.random).map((b) => resample(b, SR, c.sampleRate));
+    const ir = c.createBuffer(2, l.length, c.sampleRate);
     ir.getChannelData(0).set(l);
     ir.getChannelData(1).set(r);
     conv.buffer = ir;
@@ -801,4 +801,25 @@ export class AudioEngine {
   tick() {
     this.tone(520, 0.05, 'triangle', 0.06);
   }
+}
+
+/** Sound is a bonus: if any of it fails on some machine, the game carries on without it. */
+export function neverThrows(a: AudioEngine): AudioEngine {
+  let told = false;
+  return new Proxy(a, {
+    get(t, k) {
+      const v = Reflect.get(t, k, t) as unknown;
+      if (typeof v !== 'function') return v;
+      return (...args: unknown[]) => {
+        try {
+          return (v as (...x: unknown[]) => unknown).apply(t, args);
+        } catch (e) {
+          if (!told) console.warn('Sound problem, carrying on without it:', e);
+          told = true;
+          return undefined;
+        }
+      };
+    },
+    set: (t, k, v) => Reflect.set(t, k, v, t),
+  });
 }

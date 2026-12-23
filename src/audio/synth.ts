@@ -555,3 +555,14 @@ export function roomImpulse(r: Rand, sec = 1.1): [Buf, Buf] {
   };
   return [ch(), ch()];
 }
+
+/** Convert to another sample rate. Echoes must match the device's own rate exactly, and that varies. */
+export function resample(b: Float32Array, from: number, to: number): Float32Array {
+  if (from === to) return b;
+  const out = new Float32Array(Math.max(1, Math.round((b.length * to) / from)));
+  for (let i = 0; i < out.length; i++) {
+    const x = (i * from) / to, k = Math.floor(x), f = x - k;
+    out[i] = (b[k] ?? 0) * (1 - f) + (b[k + 1] ?? 0) * f;
+  }
+  return out;
+}

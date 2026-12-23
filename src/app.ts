@@ -8,7 +8,7 @@ import { BED_Y, CX, GAUGE, GEO, U, type MachineState } from './r2d/machine';
 import { breakItem, cashBurst, Crate, crunch, dust, goldenBurst, leak, materialOf, steam } from './r2d/fx';
 import { makeItem, type ItemDef } from './r2d/items';
 import { Tutorial, type Spot, type TutorialHost } from './ui/tutorial';
-import { AudioEngine } from './audio/audio';
+import { AudioEngine, neverThrows } from './audio/audio';
 import { Hud, shortMoney } from './ui/hud';
 import { Landing } from './ui/landing';
 import { FinaleScreen, SettingsMenu, type SettingsValues } from './ui/overlays';
@@ -60,7 +60,7 @@ export class App {
   readonly real: Sim;
   private demo: Sim;
   r: Renderer2D;
-  audio = new AudioEngine();
+  audio = neverThrows(new AudioEngine());
   hud: Hud;
 
   private appRoot: HTMLElement;
@@ -485,8 +485,15 @@ export class App {
     }
   }
 
+  private advanceFailed = false;
   frame(real: number) {
-    if (!this.paused) this.advance(real);
+    try {
+      if (!this.paused) this.advance(real);
+    } catch (e) {
+      // one bad step must not cost the picture
+      if (!this.advanceFailed) console.error(e);
+      this.advanceFailed = true;
+    }
     this.render();
   }
 

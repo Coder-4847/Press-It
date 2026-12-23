@@ -29,8 +29,8 @@ if (!canvasOk()) {
   // the site's cloud save has to be ready before the game reads it
   await platform.init();
   const dev = params.get('dev') === '1';
-  // GSAP slows animations down when frames take >500 ms; in test/dev runs keep them on the wall clock
-  if (dev || params.get('hooks') === '1') gsap.ticker.lagSmoothing(0);
+  // GSAP slows animations down when frames take >500 ms, which looks like a hang: stay on the wall clock
+  gsap.ticker.lagSmoothing(0);
   const app = new App(canvas, hud, {
     dev,
     low: params.get('q') === 'low',
