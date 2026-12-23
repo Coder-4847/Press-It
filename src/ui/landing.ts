@@ -13,7 +13,7 @@ export interface LandingOpts {
 }
 
 const HOWTO = [
-  { n: '01', t: 'Hold to press', d: 'Hold the button, your mouse or Space. The plate comes down and crushes. Let go and it lifts. Damage stays.' },
+  { n: '01', t: 'Pull the lever', d: 'Hold the lever on the wall with a finger or the mouse, or hold Space. The plate comes down and crushes. Let go and it lifts. The dents stay.' },
   { n: '02', t: 'Watch the heat', d: 'Crushing builds heat. At 100 the press locks and has to cool. Break something above 75 for a 25% bonus.' },
   { n: '03', t: 'Spend it', d: 'Cash buys upgrades and unlocks tougher objects. Everything you buy shows up on the machine.' },
 ];
@@ -66,8 +66,8 @@ export class Landing {
           <div class="shop">${SHOP.map((s) => `<div class="card2"><h3>${s.t}</h3><p>${s.d}</p></div>`).join('')}</div>
         </div>
         <footer>
-          <p>No ads. No sign-up. Your progress saves in this browser.</p>
-          <p class="keys"><kbd>Space</kbd> hold to press &nbsp; <kbd>1</kbd>–<kbd>0</kbd> pick object &nbsp; <kbd>U</kbd> upgrades &nbsp; <kbd>M</kbd> mute &nbsp; <kbd>Esc</kbd> pause</p>
+          <p>Your progress saves in this browser.</p>
+          <p class="keys"><kbd>Space</kbd> hold to press &nbsp; <kbd>1</kbd>–<kbd>0</kbd> pick object &nbsp; <kbd>U</kbd> upgrades &nbsp; <kbd>M</kbd> mute &nbsp; <kbd>P</kbd> pause</p>
         </footer>
       </section>`;
     root.appendChild(el);

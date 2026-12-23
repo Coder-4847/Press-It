@@ -203,3 +203,28 @@ Feedback from the owner: the 3D version framed badly (a dark empty band on the l
 
 **NOT verified**
 - Real-GPU devices (expected faster than the software numbers above, not measured).
+
+## Feel rework: destruction, sound, lever, tutorial
+
+Feedback from the owner: everything exploded the same scripted way; cans should be crushed and tossed; it needs a soundtrack and real audio; replace the big red button with something built into the world; add a first-time tutorial; same art style.
+
+**What changed**
+- **Breaking.** Every object is generated from its own seed: crack pattern, dents, lean, leaks. It holds, then gives, at random points. Husks (can, duck, clock, safe, gold) are flattened into one crumpled piece, tossed up by the bed and drop through the trapdoor. The rest come apart along the cracks they already showed; pieces are cut from the object as it looked at that moment and squeezed out sideways by the plate.
+- **Physics.** Pieces collide with the bed, plate, belt, floor and each other, settle flat and pile up in the bin. Liquids streak, stick to the wall, run and fade. An object only gets shorter where the plate has actually pushed it.
+- **Controls.** The HOLD button is gone. A lever on the wall works the press; phones in portrait also get a floor lever in reach of a thumb. Holding anywhere on the scene or Space still works.
+- **Tutorial.** Five steps that wait for the player to do the thing, with the interface appearing as it becomes useful. Skippable, replayable from the pause menu. Powerups wait until it's over.
+- **Audio.** 31 modelled effects with several takes each, room reverb, music that dips under big hits, and three composed tunes in rotation. Computed in a worker so the page never stalls.
+- **Layout.** Side panel on landscape phones and in a 907x510 frame; object names no longer cut off; nothing under 11 px.
+- **Fixes.** Auto Press no longer touches the Diamond (it could burn the heat needed to finish it).
+- **Pacing.** Watermelon 180, Old TV 16,000, Piggy bank 40,000, Engine block 120,000 before the curve; Diamond toughness 90,000. Balance bot: first upgrade 15 s, longest gap 2.6 min, Diamond at 61 min.
+
+**Verified**
+- `tsc`, all unit tests, the balance bot and the build.
+- Tutorial played start to finish in a real browser at 1280x720, 907x510 and an emulated iPhone 13 in both orientations.
+- Break sequences of all twelve objects looked at frame by frame. 54-59 fps median on the production build with software rendering, no console errors.
+- Heat dial and lever measured clear of the interface at 17 screen sizes from 360x640 to 1920x1080.
+- The live mix was recorded and measured: no clipping, effects above music. Pitched instruments are in tune and the tunes were checked for clashing notes.
+
+**NOT verified**
+- Nobody has listened to the sound yet; it is measured, not heard.
+- Real phones and real GPUs.

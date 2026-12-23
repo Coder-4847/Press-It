@@ -1,11 +1,12 @@
 import { gsap } from 'gsap';
 import { CONFIG, FINALE, FINISHES, OBJECTS, POWERUPS, UPGRADES, ECON, type ObjectDef } from './config';
-import { Sim, heightFraction, type SimEvent } from './game/sim';
-import { upgradeCost } from './game/upgrades';
+import { Sim, type SimEvent } from './game/sim';
 import { clearSave, loadSave, writeSave, type SaveData } from './game/save';
 import { Renderer2D, type ItemView } from './r2d/renderer';
-import { BED_Y, CX, GEO, U, type MachineState } from './r2d/machine';
-import { burst, cashBurst, Crate, dust, goldenBurst, steam } from './r2d/fx';
+import { BED_Y, CX, GAUGE, GEO, U, type MachineState } from './r2d/machine';
+import { breakItem, cashBurst, Crate, crunch, dust, goldenBurst, leak, materialOf, steam } from './r2d/fx';
+import { makeItem, type ItemDef } from './r2d/items';
+import { Tutorial, type Spot, type TutorialHost } from './ui/tutorial';
 import { AudioEngine } from './audio/audio';
 import { Hud, shortMoney } from './ui/hud';
 import { Landing } from './ui/landing';
@@ -16,13 +17,15 @@ const KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 
 const DIAMOND = OBJECTS.length - 1;
 /** What the title screen crushes, in order. */
 const DEMO_ORDER = [2, 0, 1, 3, 4, 5, 6, 8, 9, 10];
-const HINT_PRESS = 1;
-const HINT_HEAT = 2;
-const HINT_SHOP = 4;
+/** Bit in the saved `hints`: the first-shift tutorial has been finished or skipped. */
+const TUTORIAL_DONE = 8;
 const R = Math.random;
+/** Seconds from a break until the trapdoor starts to close. */
+const TRAP_TIME = 1.02;
 
 interface Exiting {
   def: ObjectDef;
+  inst: ItemDef;
   golden: boolean;
   x: number;
   dy: number;
@@ -30,6 +33,7 @@ interface Exiting {
   rot: number;
   t: number;
   damage: number;
+  s: number;
 }
 
 export interface AppOpts {
@@ -65,14 +69,18 @@ export class App {
   private finaleScreen: FinaleScreen;
   settings: SettingsValues;
   hints: number;
-  private hintShowing = 0;
-  private hintT = 0;
-  private hintArmedAt = 0;
+  private tutorial!: Tutorial;
   paused = false;
   private noSave = false;
 
   /** The object on the press right now (null while the belt is empty). */
-  private view: { def: ObjectDef; golden: boolean } | null = null;
+  private view: { def: ObjectDef; inst: ItemDef; golden: boolean } | null = null;
+  /** its height ratio last step, so a break knows how squashed it was */
+  private viewS = 1;
+  private lever = 0;
+  private leverV = 0;
+  private leverGlow = 0;
+  private leverGlowTo = 0;
   private exiting: Exiting[] = [];
   private crates: Crate[] = [];
   private pressSources = new Set<string>();
@@ -135,17 +143,20 @@ export class App {
     };
     this.hints = save?.hints ?? 0;
     // a returning player who has clearly played doesn't need the tutorial again
-    if (this.real.crushed > 8 || Object.values(this.real.levels).some((v) => v > 0)) this.hints = 7;
+    if (this.real.crushed > 8 || Object.values(this.real.levels).some((v) => v > 0)) this.hints = 15;
 
     this.r = new Renderer2D(canvas);
     this.r.low = this.settings.lowQuality;
-    this.r.bits.onHit = (kind, speed) => this.audio.debrisHit(kind === 'seed' ? 'melon' : kind, speed / 100);
+    this.r.bits.onHit = (mat, speed, size) => {
+      this.audio.debrisHit(mat, speed, size);
+      if (size > 60 && speed > 320) this.r.shake(0.1);
+    };
 
+    this.r.bits.onToss = () => this.audio.toss();
     this.hud = new Hud(hudRoot, {
       onSelect: (i) => this.select(i),
       onUnlock: (i) => this.sim.unlockObject(i),
       onBuy: (id) => this.sim.buyUpgrade(id),
-      onHold: (d) => this.setPress('hud', d),
       onMute: () => {
         this.audio.unlock();
         this.updateSettings({ muted: !this.settings.muted });
@@ -160,12 +171,21 @@ export class App {
       onChange: (v) => this.updateSettings(v, true),
       onResume: () => this.setPaused(false),
       onReset: () => this.resetProgress(),
+      onTutorial: () => {
+        this.setPaused(false);
+        this.tutorial.start(0.3, true);
+      },
     });
     this.finaleScreen = new FinaleScreen(this.appRoot, {
       onPrestige: () => this.doPrestige(),
       onContinue: () => this.continueAfterFinale(),
     });
 
+    this.hud.avoid = () => {
+      const p = this.r.leverPoint(0.5);
+      return new DOMRect(p.x - p.r * 1.6, p.y - p.r * 1.8, p.r * 3.2, p.r * 3.6);
+    };
+    this.tutorial = new Tutorial(this.appRoot, this.tutorialHost());
     this.applySettings();
     // powerups that were running when the page was closed carry on
     for (const p of POWERUPS) if (p.duration > 0 && this.real.active[p.id] > 0) this.hud.startChip(p.id, p.duration * this.real.stats.magnetDuration);
@@ -191,7 +211,6 @@ export class App {
       if (document.hidden) {
         this.pressSources.clear();
         this.pressing = false;
-        this.hud.setHold(false);
         this.audio.suspend();
         this.save();
       } else {
@@ -247,7 +266,6 @@ export class App {
     this.paused = p;
     this.pressSources.clear();
     this.pressing = false;
-    this.hud.setHold(false);
     if (p) {
       this.settingsMenu.show();
       this.audio.suspend();
@@ -287,7 +305,7 @@ export class App {
   private enterPlayInstant() {
     document.body.classList.remove('landing');
     this.landingBlend = 0;
-    this.armHints(0.8);
+    this.beginTutorial(0.8);
   }
 
   /** Play pressed: unlock audio, swap to the real game and glide the view into place. */
@@ -298,6 +316,7 @@ export class App {
     this.audio.unlock();
     this.audio.startMusic();
     this.audio.click();
+    this.r.bits.reset();
     this.switchTo(this.real);
     document.body.classList.remove('landing');
     document.body.classList.add('entering');
@@ -310,8 +329,8 @@ export class App {
       },
       onComplete: () => document.body.classList.remove('entering'),
     });
-    this.armHints(dur * 0.55 + 0.6);
-    gsap.delayedCall(dur * 0.6, () => this.hud.autoPanel());
+    this.beginTutorial(dur + 0.3);
+    if (!this.tutorial.active) gsap.delayedCall(dur * 0.6, () => this.hud.autoPanel());
     await landing.hide();
     landing.destroy();
   }
@@ -338,10 +357,10 @@ export class App {
     if (down) {
       this.audio.unlock();
       this.audio.startMusic();
+      if (!this.pressing) this.audio.lever(true);
       this.pressSources.add(src);
-    } else this.pressSources.delete(src);
+    } else if (this.pressSources.delete(src) && !this.pressSources.size) this.audio.lever(false);
     this.pressing = this.pressSources.size > 0;
-    this.hud.setHold(this.pressing);
   }
 
   private bindInput() {
@@ -390,7 +409,6 @@ export class App {
     window.addEventListener('blur', () => {
       this.pressSources.clear();
       this.pressing = false;
-      this.hud.setHold(false);
     });
   }
 
@@ -481,15 +499,31 @@ export class App {
     const sim = this.sim;
     const demo = sim === this.demo;
     const frozen = this.fin.state === 'stats';
+    const bits = this.r.bits;
+    const pb = BED_Y - sim.plateY * U;
     if (!frozen) this.handleEvents(sim.update(dt, demo ? true : this.pressing));
+    if (sim.phase !== 'away') this.viewS = sim.shown;
+    const pn = BED_Y - sim.plateY * U;
+    bits.plate.v = (pn - pb) / dt;
+    bits.plate.bottom = pn;
+    bits.plate.top = pn - CONFIG.press.plateThickness * U;
+    bits.belt = sim.beltVel * U;
+    // whatever is still lying on the bed gets shoved along by the next object
+    const inst = this.view?.inst;
+    bits.pusher = sim.phase === 'rollIn' && inst ? CX + sim.objX * U + (inst.w * this.r.itemScale(sim.def, inst)) / 2 : null;
+    // the lever follows the hand (or the robot) with a bit of spring
+    this.leverV += ((sim.pressAmount - this.lever) * 700 - this.leverV * 30) * dt;
+    this.lever += this.leverV * dt;
     if (demo) sim.noHeatT = 1e9;
-    // trapdoor: opens a moment after a break so the scrap drops into the bin
+    // trapdoor: opens once the bed has tossed the scrap up, shuts before the next object arrives
     if (this.trapT > 0) {
       this.trapT -= dt;
     }
-    const want = this.trapT > 0 && this.trapT < 1.3 ? 1 : 0;
-    this.trap += (want - this.trap) * (1 - Math.exp(-(want ? 14 : 6) * dt));
+    const wasOpen = this.r.bits.trapOpen;
+    const want = this.trapT > 0 && this.trapT < TRAP_TIME - 0.34 ? 1 : 0;
+    this.trap += (want - this.trap) * (1 - Math.exp(-(want ? 22 : 16) * dt));
     this.r.bits.trapOpen = this.trap > 0.5;
+    if (!wasOpen && this.r.bits.trapOpen && !demo) this.audio.trapdoor();
     this.r.bits.update(dt);
     this.beltOffset += sim.beltVel * U * dt;
     this.binShake = Math.max(0, this.binShake - dt * 1.6);
@@ -509,6 +543,7 @@ export class App {
     // sustained crush audio + rumble
     if (sim.contact && sim.phase === 'ready') {
       this.audio.strain(sim.def.kind, sim.strain, sim.damage);
+      if (inst) leak(bits, sim.def.kind, inst, sim.objTop * U, sim.damage, sim.strain, dt);
       this.r.rumble(0.04 + 0.1 * sim.damage * sim.strain);
     }
     // heartbeat while the Diamond is under the plate
@@ -600,6 +635,9 @@ export class App {
     const live = sim === this.real;
     const heat01 = sim.heat / 100;
     this.updateMood(real);
+    this.tutorial.update(real);
+    this.real.powerupsOn = !this.tutorial.active;
+    this.leverGlow += (this.leverGlowTo - this.leverGlow) * Math.min(1, real * 6);
     // audio levels
     const moving = Math.min(1, Math.abs(sim.plateVel) / (CONFIG.press.lowerSpeed * 0.9));
     this.audio.update(live ? moving : 0, live && sim.contact ? sim.strain : 0, heat01, sim.beltVel / CONFIG.flow.beltPeak, sim.locked);
@@ -609,7 +647,7 @@ export class App {
       this.hud.setHeat(sim.heat, sim.locked, CONFIG.heat.riskZone);
       if (sim.locked) this.hud.setBannerProgress((100 - sim.heat) / (100 - CONFIG.heat.unlockAt));
       this.hud.updateChips(sim.active);
-      this.updateHints(real);
+      this.updateGoal();
     }
     this.shopT += real;
     if (this.shopT > 0.12) {
@@ -632,6 +670,8 @@ export class App {
       prestige: real.prestige,
       time: this.time,
       pressAmount: sim.pressAmount,
+      lever: this.lever,
+      leverGlow: this.leverGlow,
       auto: sim === real && sim.stats.autoForce > 0 && sim.autoOn,
       binFill: sim.binFill,
       trap: this.trap,
@@ -646,15 +686,16 @@ export class App {
     if (this.view && sim.phase !== 'away') {
       item = {
         def: this.view.def,
+        inst: this.view.inst,
         x: CX + sim.objX * U,
         damage: sim.damage,
-        s: heightFraction(this.view.def, sim.damage),
+        s: sim.shown,
         strain: sim.strain,
         golden: this.view.golden,
       };
     }
     const exiting: ItemView[] = this.exiting.map((e) => ({
-      def: e.def, x: e.x, damage: e.damage, s: heightFraction(e.def, e.damage), strain: 0, golden: e.golden, rot: e.rot, dy: e.dy, alpha: 1 - Math.max(0, e.dy - 120) / 240,
+      def: e.def, inst: e.inst, x: e.x, damage: e.damage, s: e.s, strain: 0, golden: e.golden, rot: e.rot, dy: e.dy, alpha: 1 - Math.max(0, e.dy - 120) / 240,
     }));
     const def = this.view?.def ?? OBJECTS[sim.selectedIndex];
     const price = def.finale ? 'PRICELESS' : shortMoney(Math.round(def.payout * (sim === real ? sim.stats.payoutMult : 1)));
@@ -677,70 +718,56 @@ export class App {
   }
 
   // ---------------------------------------------------------------- onboarding
-  private armHints(delay: number) {
-    this.hintArmedAt = this.time + delay;
-  }
-
-  private setHintBit(bit: number) {
-    this.hints |= bit;
-    this.save();
-  }
-
-  /** Three first-time hints: how to press, what the heat means, how to spend. */
-  private updateHints(dt: number) {
+  /** Say so once the goal is within reach. */
+  private updateGoal() {
     const sim = this.real;
-    if (this.tension > 0.03 && this.hintShowing) {
-      this.hintShowing = 0;
-      this.hud.hideHint();
-    }
-    // the goal, once it's within reach
-    if (!this.diamondToasted && !sim.unlocked[DIAMOND] && sim.money >= sim.objectCost(DIAMOND)) {
-      this.diamondToasted = true;
-      this.hud.toast('You can afford The Diamond. Click it in the strip.', 'good');
-      this.hud.revealChip(DIAMOND);
-    }
-    if (this.time < this.hintArmedAt || this.paused || this.fin.state !== 'idle' || this.tension > 0.03) return;
-    this.hintT += dt;
-    const touch = typeof matchMedia === 'function' && matchMedia('(hover: none)').matches;
-    const show = (step: number, html: string) => {
-      this.hintShowing = step;
-      this.hintT = 0;
-      this.hud.showHint(html, step);
+    if (this.diamondToasted || sim.unlocked[DIAMOND] || sim.money < sim.objectCost(DIAMOND)) return;
+    this.diamondToasted = true;
+    this.hud.toast('You can afford The Diamond. Click it in the strip.', 'good');
+    this.hud.revealChip(DIAMOND);
+  }
+
+  private beginTutorial(delay: number) {
+    if (this.hints & TUTORIAL_DONE) return;
+    this.hud.setPanel(false, true);
+    this.tutorial.start(delay);
+  }
+
+  /** What the tutorial can see and point at. */
+  private tutorialHost(): TutorialHost {
+    const app = this;
+    const at = (x: number, y: number, rx: number, ry: number, round = false): Spot => ({ ...app.r.project(x, y), rx: rx * app.r.scale, ry: ry * app.r.scale, round });
+    return {
+      get sim() { return app.real; },
+      get pressing() { return app.pressing; },
+      touch: typeof matchMedia === 'function' && matchMedia('(hover: none)').matches,
+      lever: () => {
+        const p = app.r.leverPoint(app.lever);
+        return { x: p.x, y: p.y, rx: p.r, ry: p.r * (app.r.portrait ? 0.62 : 1), round: true };
+      },
+      object: () => at(CX, BED_Y - (app.real.objTop * U) / 2, 170, (app.real.objTop * U) / 2 + 14),
+      work: () => at(CX, 540, 300, 230),
+      dial: () => at(GAUGE.x, GAUGE.y, GAUGE.r, GAUGE.r, true),
+      ui: (sel) => {
+        const r = app.hudRoot.querySelector(sel)?.getBoundingClientRect();
+        return r && r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2, rx: r.width / 2, ry: r.height / 2 } : null;
+      },
+      panelOpen: () => app.hud.panelIsOpen,
+      openPanel: () => app.hud.setPanel(true),
+      get narrow() { return app.hud.isSheetMode; },
+      busy: () => app.paused || !!app.landing || app.fin.state !== 'idle' || app.tension > 0.03,
+      reveal: (n) => {
+        document.body.dataset.tut = String(n);
+      },
+      glow: (k) => {
+        app.leverGlowTo = k;
+      },
+      done: () => {
+        app.hints |= TUTORIAL_DONE;
+        app.save();
+        if (!app.hud.isSheetMode) app.hud.autoPanel();
+      },
     };
-    const clear = () => {
-      this.hintShowing = 0;
-      this.hud.hideHint();
-    };
-    switch (this.hintShowing) {
-      case 0:
-        if (!(this.hints & HINT_PRESS)) show(1, touch ? 'Press and hold <b>HOLD</b> to crush' : 'Hold <kbd>SPACE</kbd> or click and hold to crush');
-        else if (!(this.hints & HINT_HEAT) && sim.heat >= 48) show(2, 'Heat builds while you crush. Let go to cool, or push past <b>75</b> for <b>+25%</b>');
-        else if (!(this.hints & HINT_SHOP) && this.hints & HINT_PRESS && sim.money >= (upgradeCost('force', sim.levels.force) ?? Infinity)) {
-          show(3, touch ? 'Open <b>REQUISITIONS</b> and tap one to buy it' : 'Spend your cash: buy a requisition. Everything shows up on the machine');
-          this.hud.nudge(this.hud.isSheetMode && !this.hud.panelIsOpen ? 'panel' : 'force');
-          if (!this.hud.panelIsOpen && !this.hud.isSheetMode) this.hud.setPanel(true);
-        }
-        break;
-      case 1:
-        if (sim.crushed >= 1) {
-          this.setHintBit(HINT_PRESS);
-          clear();
-        }
-        break;
-      case 2:
-        if (sim.heat < 15 || sim.locked || this.hintT > 8) {
-          this.setHintBit(HINT_HEAT);
-          clear();
-        }
-        break;
-      case 3:
-        if (Object.values(sim.levels).some((v) => v > 0)) {
-          this.setHintBit(HINT_SHOP);
-          this.hud.nudge(null);
-          clear();
-        }
-        break;
-    }
   }
 
   // ---------------------------------------------------------------- finale
@@ -836,7 +863,7 @@ export class App {
     this.refreshShop();
     this.handleEvents(events);
     this.audio.setMusicDuck(0);
-    this.hints = 7;
+    this.hints = 15;
     this.save();
   }
 
@@ -861,7 +888,8 @@ export class App {
       switch (e.type) {
         case 'spawn': {
           const def = OBJECTS[e.objIndex];
-          this.view = { def, golden: !!(e.golden && live) };
+          this.view = { def, inst: makeItem(def.kind, (R() * 1e9) | 0), golden: !!(e.golden && live) };
+          this.viewS = 1;
           if (!live) sim.stats.force = Math.max(1, def.toughness / (CONFIG.press.baseForce * 1.9));
           if (e.golden && live) {
             this.audio.goldenAppear();
@@ -872,7 +900,7 @@ export class App {
         }
         case 'discard': {
           if (this.view) {
-            this.exiting.push({ def: this.view.def, golden: this.view.golden, x: CX + sim.objX * U, dy: 0, vy: 0, rot: 0, t: 0, damage: 0 });
+            this.exiting.push({ def: this.view.def, inst: this.view.inst, s: this.viewS, golden: this.view.golden, x: CX + sim.objX * U, dy: 0, vy: 0, rot: 0, t: 0, damage: 0 });
             this.view = null;
           }
           break;
@@ -882,44 +910,49 @@ export class App {
           const k = Math.min(1, e.speed / CONFIG.press.lowerSpeed);
           this.audio.impact(0.35 + 0.65 * def.impactShake * 5 * k);
           this.r.shake(def.impactShake * (0.5 + 0.7 * k));
+          this.r.thump(0.25 * k);
           dust(bits, k * 0.6);
           if (!this.reduced) this.hitStop = Math.max(this.hitStop, (def.hitStopMs * 0.3) / 1000);
           break;
         }
-        case 'stage': {
+        case 'yield': {
+          // it holds... then gives: a sudden drop, new place every time
           const def = OBJECTS[e.objIndex];
-          this.audio.stage(def.kind, e.stage);
-          this.r.shake(0.12 + 0.07 * e.stage + def.impactShake * 0.5);
-          if (!this.reduced) this.hitStop = Math.max(this.hitStop, 0.025);
-          this.flash = Math.max(this.flash, this.reduced ? 0 : 0.02);
-          const sparky = ['clock', 'tv', 'engine', 'meteor', 'safe'].includes(def.kind);
-          if (sparky) {
-            const col = def.kind === 'tv' ? '#9fd0ff' : def.kind === 'meteor' ? '#ff7a2a' : '#ffc46b';
-            const y = BED_Y - sim.objTop * U * 0.8;
-            for (let i = 0; i < 6 + e.stage * 3; i++) bits.emit('spark', CX + (R() - 0.5) * 140, y, (R() - 0.5) * 900, -200 - R() * 500, 0.3 + R() * 0.3, 2 + R() * 2, 1, col, 1, 1600, 0.5);
-          }
-          // a few chips come off at each stage
-          const sp = OBJECTS[e.objIndex].kind;
-          if (sp !== 'diamond') {
-            for (let i = 0; i < 3 + e.stage; i++) bits.emit('shard', CX + (R() - 0.5) * 200, BED_Y - sim.objTop * U * 0.5, (R() - 0.5) * 700, -150 - R() * 300, 0.3, 2, 1, 'rgba(255,240,220,0.5)', 0.6, 1400, 0.5);
-          }
+          this.audio.crunch(def.kind, e.k, sim.damage);
+          this.r.shake((0.1 + def.impactShake * 0.7) * Math.min(1.6, e.k));
+          this.r.thump(0.18 * Math.min(1.6, e.k));
+          if (!this.reduced) this.hitStop = Math.max(this.hitStop, 0.012 + 0.018 * e.k);
+          if (this.view) crunch(bits, def.kind, this.view.inst, sim.objTop * U, e.k);
+          break;
+        }
+        case 'slam': {
+          const def = OBJECTS[e.objIndex];
+          const hard = def.mode === 'shatter';
+          this.audio.slam(def.kind, hard);
+          this.r.thump(hard ? 0.9 : 0.35);
+          this.r.shake(def.shake * (hard ? 0.7 : 0.25));
+          dust(bits, hard ? 1 : 0.4);
           break;
         }
         case 'break': {
           const def = OBJECTS[e.objIndex];
-          const topY = def.height * CONFIG.objectScale * def.minCrush * U;
-          burst(bits, def.kind, topY);
+          const topY = def.height * CONFIG.objectScale * this.viewS * U;
+          if (this.view) {
+            const inst = this.view.inst;
+            breakItem(bits, { kind: def.kind, item: inst, painter: this.r.painter, s: this.viewS, flat: def.minCrush, scale: this.r.itemScale(def, inst), golden: this.view.golden, time: this.time, husk: def.mode === 'husk' });
+          }
           if (e.golden) {
             goldenBurst(bits, topY);
             this.audio.goldenBreak();
           }
           if (!e.finale) this.audio.breakSound(def.kind, e.risk);
+          else this.audio.debrisHit(materialOf(def.kind), 900, 40);
           this.r.shake(def.shake);
           if (!this.reduced && !e.finale) this.hitStop = Math.max(this.hitStop, def.hitStopMs / 1000);
-          this.flash = Math.max(this.flash, this.reduced ? 0.02 : 0.05 + def.shake * 0.12);
+          this.flash = Math.max(this.flash, this.reduced ? 0.02 : def.mode === 'husk' ? 0 : 0.03 + def.shake * 0.05);
           this.flashColor = e.golden ? [1, 0.78, 0.25] : [1, 0.92, 0.8];
           this.view = null;
-          this.trapT = 1.75;
+          this.trapT = TRAP_TIME;
           if (!live) {
             // the title screen just carries on to the next object
             this.demoIdx = (this.demoIdx + 1) % DEMO_ORDER.length;

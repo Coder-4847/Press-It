@@ -18,29 +18,34 @@ export interface ObjectDef {
   impactShake: number;
   /** Hit-stop on break, milliseconds. */
   hitStopMs: number;
+  /**
+   * How it gives way. 'husk': metal and rubber stay in one crumpled piece that gets tossed.
+   * 'shatter': comes apart along the cracks, and the plate punches through to the bed.
+   */
+  mode: 'husk' | 'shatter';
   /** Finale object: damage resets if released or overheated. */
   finale?: boolean;
 }
 
 const o = (
   id: number, kind: ObjectKind, name: string, toughness: number, payout: number, unlockCost: number,
-  height: number, minCrush: number, shake: number, impactShake: number, hitStopMs: number, finale = false,
-): ObjectDef => ({ id, kind, name, toughness, payout, unlockCost, height, minCrush, shake, impactShake, hitStopMs, finale });
+  height: number, minCrush: number, shake: number, impactShake: number, hitStopMs: number, mode: 'husk' | 'shatter', finale = false,
+): ObjectDef => ({ id, kind, name, toughness, payout, unlockCost, height, minCrush, shake, impactShake, hitStopMs, mode, finale });
 
 export const OBJECTS: ObjectDef[] = [
-  o(1, 'can', 'Soda can', 10, 5, 0, 1.25, 0.16, 0.28, 0.08, 45),
-  o(2, 'duck', 'Rubber duck', 30, 14, 60, 1.2, 0.14, 0.38, 0.1, 60),
-  o(3, 'melon', 'Watermelon', 80, 35, 250, 1.7, 0.12, 0.75, 0.16, 100),
-  o(4, 'clock', 'Alarm clock', 200, 85, 900, 1.7, 0.2, 0.62, 0.14, 85),
-  o(5, 'bowling', 'Bowling ball', 500, 210, 3000, 1.3, 0.62, 0.7, 0.2, 110),
-  o(6, 'tv', 'Old TV', 1200, 500, 9000, 1.45, 0.3, 0.8, 0.2, 110),
-  o(7, 'piggy', 'Piggy bank', 2800, 1200, 25000, 1.3, 0.3, 0.8, 0.2, 120),
-  o(8, 'engine', 'Engine block', 6500, 2800, 70000, 1.4, 0.4, 0.95, 0.28, 130),
-  o(9, 'safe', 'Safe', 15000, 6500, 180000, 1.5, 0.4, 1.0, 0.3, 140),
-  o(10, 'gold', 'Gold bar', 34000, 15000, 450000, 0.9, 0.06, 0.9, 0.3, 120),
-  o(11, 'meteor', 'Meteorite', 75000, 34000, 1100000, 1.4, 0.5, 1.1, 0.35, 150),
+  o(1, 'can', 'Soda can', 10, 5, 0, 1.25, 0.15, 0.28, 0.08, 45, 'husk'),
+  o(2, 'duck', 'Rubber duck', 30, 14, 60, 1.2, 0.2, 0.38, 0.1, 60, 'husk'),
+  o(3, 'melon', 'Watermelon', 80, 35, 180, 1.7, 0.46, 0.75, 0.16, 100, 'shatter'),
+  o(4, 'clock', 'Alarm clock', 200, 85, 900, 1.7, 0.24, 0.62, 0.14, 85, 'husk'),
+  o(5, 'bowling', 'Bowling ball', 500, 210, 3000, 1.3, 0.8, 0.7, 0.2, 110, 'shatter'),
+  o(6, 'tv', 'Old TV', 1200, 500, 16000, 1.45, 0.56, 0.8, 0.2, 110, 'shatter'),
+  o(7, 'piggy', 'Piggy bank', 2800, 1200, 40000, 1.3, 0.7, 0.8, 0.2, 120, 'shatter'),
+  o(8, 'engine', 'Engine block', 6500, 2800, 120000, 1.4, 0.55, 0.95, 0.28, 130, 'shatter'),
+  o(9, 'safe', 'Safe', 15000, 6500, 180000, 1.5, 0.36, 1.0, 0.3, 140, 'husk'),
+  o(10, 'gold', 'Gold bar', 34000, 15000, 450000, 0.9, 0.3, 0.9, 0.3, 120, 'husk'),
+  o(11, 'meteor', 'Meteorite', 75000, 34000, 1100000, 1.4, 0.68, 1.1, 0.35, 150, 'shatter'),
   // The Diamond: payout is the finale (Phase 3), not money. Plain break burst until then.
-  o(12, 'diamond', 'The Diamond', 100000, 0, 3000000, 1.2, 0.7, 1.2, 0.35, 450, true),
+  o(12, 'diamond', 'The Diamond', 90000, 0, 3000000, 1.2, 0.86, 1.2, 0.35, 450, 'shatter', true),
 ];
 
 // ---------------------------------------------------------------- upgrades
@@ -184,22 +189,23 @@ export const CONFIG = {
     rampStart: 0.45, // pressure starts at this fraction and builds...
     rampTime: 0.35, // ...over this many seconds of contact
     retractTo: 3.5, // after a break / overheat the plate lifts at least this high
+    slamSpeed: 17, // plate units/s when an object gives way and the plate punches through
     impactMinSpeed: 0.8, // plate speed that counts as an "impact"
   },
   heat: {
     max: 100,
-    perSec: 12, // while pressing under load
-    coolPerSec: 8, // idle (or locked)
+    perSec: 15, // while pressing under load
+    coolPerSec: 6, // idle (or locked)
     unlockAt: 40,
     riskZone: 75,
     riskBonus: 1.25,
     warnAt: 55, // gauge colour / steam starts here
   },
   flow: {
-    spawnDelay: 0.85, // seconds between break and the next object starting to roll in
-    rollInTime: 2.0,
+    spawnDelay: 0.7, // seconds between break and the next object starting to roll in
+    rollInTime: 1.15,
     rollInDist: 6,
-    beltPeak: 6, // belt speed (u/s) at the moment an object starts rolling in
+    beltPeak: 10.4, // belt speed (u/s) at the moment an object starts rolling in
     discardDelay: 0.45,
     beltAccel: 0.3, // seconds for the belt to reach full speed after a break
   },

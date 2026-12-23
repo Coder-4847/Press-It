@@ -1,19 +1,21 @@
 // 2D canvas renderer: frames the design space (1600×1000-ish) around the HUD, caches the static
 // room and machine, then draws the moving parts, debris, particles and post effects each frame.
-import { CONFIG, OBJECTS, type ObjectDef } from '../config';
+import { CONFIG, type ObjectDef } from '../config';
 import type { Levels } from '../game/upgrades';
 import { Bits } from './bits';
 import { Crate } from './fx';
-import { drawItem, makeItem, Painter, type ItemDef } from './items';
+import { drawItem, Painter, type ItemDef } from './items';
 import {
   BED_Y, CX, GEO, U, drawAppraiser, drawBed, drawBinFront, drawConveyor, drawCurtain, drawHatch, drawLever, drawMachineLive,
-  drawMachineStatic, drawPlate, drawTag, type MachineState,
+  drawMachineStatic, drawPlate, drawTag, drawFloorLever, floorGrip, wallGrip, type MachineState,
 } from './machine';
 import { clamp, grainTile, lerp, makeCanvas, type Ctx } from './paint';
 import { drawLampLight, drawRoomDynamic, drawRoomStatic, FLOOR_Y, type RoomState } from './room';
 
 export interface ItemView {
   def: ObjectDef;
+  /** this particular object, with its own cracks and dents */
+  inst: ItemDef;
   x: number; // design px (centre)
   damage: number;
   s: number; // height ratio
@@ -49,7 +51,7 @@ interface View {
 }
 
 const FOCUS = { x0: 150, x1: 1290, y0: 6, y1: 992 };
-const FOCUS_PORTRAIT = { x0: 340, x1: 1060, y0: 14, y1: 990 };
+const FOCUS_PORTRAIT = { x0: 366, x1: 1100, y0: 14, y1: 1118 };
 
 export class Renderer2D {
   readonly g: Ctx;
@@ -66,8 +68,13 @@ export class Renderer2D {
   private cache: { c: HTMLCanvasElement; x0: number; y0: number; w: number; h: number; key: string } | null = null;
   private grain = grainTile(256);
   private grainPat: CanvasPattern | null = null;
-  private items = new Map<string, ItemDef>();
-  private painter = new Painter();
+  readonly painter = new Painter();
+  /** phone layout: the floor lever is out */
+  portrait = false;
+  // camera: a springy bump and a quick punch-in when something heavy lands
+  private bumpY = 0;
+  private bumpV = 0;
+  private punch = 0;
   private trauma = 0;
   private rumbleAmt = 0;
   private shakeT = 0;
@@ -76,11 +83,23 @@ export class Renderer2D {
   constructor(readonly canvas: HTMLCanvasElement) {
     this.g = canvas.getContext('2d', { alpha: false })!;
     this.grainPat = this.g.createPattern(this.grain, 'repeat');
-    for (const o of OBJECTS) this.items.set(o.kind, makeItem(o.kind));
   }
 
-  item(kind: string) {
-    return this.items.get(kind)!;
+  /** Design px per local unit for an object. */
+  itemScale(def: ObjectDef, item: ItemDef) {
+    return (def.height * CONFIG.objectScale * U) / item.h;
+  }
+
+  /** CSS px per design px. */
+  get scale() {
+    return this.view.k;
+  }
+
+  /** The lever grip the player is meant to use, in CSS px. */
+  leverPoint(lever: number) {
+    const p = this.portrait ? floorGrip(lever) : wallGrip(lever);
+    const q = this.project(p.x, p.y);
+    return { ...q, r: (this.portrait ? 74 : 44) * this.view.k };
   }
 
   setInsets(right: number, bottom: number, top: number) {
@@ -110,6 +129,7 @@ export class Renderer2D {
     const aw = Math.max(200, this.w - right);
     const ah = Math.max(200, this.h - top - bottom);
     const portrait = aw / ah < 0.95;
+    this.portrait = portrait;
     const f = portrait ? FOCUS_PORTRAIT : FOCUS;
     const fw = f.x1 - f.x0, fh = f.y1 - f.y0;
     const k = Math.min(aw / fw, ah / fh);
@@ -140,6 +160,11 @@ export class Renderer2D {
   shake(amount: number) {
     this.trauma = Math.min(1, this.trauma + amount * this.motion);
   }
+  /** Something heavy landed: the whole view drops and springs back. */
+  thump(k: number) {
+    this.bumpV += 240 * k * this.motion;
+    this.punch = Math.min(1, this.punch + k * 0.7 * this.motion);
+  }
   rumble(a: number) {
     this.rumbleAmt = Math.max(this.rumbleAmt, a * this.motion);
   }
@@ -147,11 +172,15 @@ export class Renderer2D {
   update(dt: number) {
     this.trauma = Math.max(0, this.trauma - CONFIG.fx.shakeDecay * dt * 0.5);
     this.shakeT += dt;
+    const h = Math.min(dt, 1 / 30);
+    this.bumpV += (-this.bumpY * 620 - this.bumpV * 17) * h;
+    this.bumpY += this.bumpV * h;
+    this.punch *= Math.exp(-7 * dt);
     const t2 = this.trauma * this.trauma + this.rumbleAmt * 0.4;
     this.rumbleAmt = 0;
     const amp = CONFIG.fx.shakeMaxAmp * U * 0.55 * this.view.k * t2;
     const n = (f: number, o: number) => Math.sin(this.shakeT * f + o) * 0.6 + Math.sin(this.shakeT * f * 2.3 + o * 3) * 0.4;
-    this.shakeOff = { x: amp * n(37, 1), y: amp * n(43, 7) * 0.8 };
+    this.shakeOff = { x: amp * n(37, 1), y: amp * n(43, 7) * 0.8 + this.bumpY * this.view.k };
   }
 
   // ---------------------------------------------------------------- background cache
@@ -222,6 +251,12 @@ export class Renderer2D {
       ox = tx - ax * k;
       oy = ty - ay * k;
     }
+    if (this.punch > 0.002) {
+      const z = 1 + 0.035 * this.punch;
+      ox -= CX * k * (z - 1);
+      oy -= (BED_Y - 60) * k * (z - 1);
+      k *= z;
+    }
     this.view = { k, ox, oy };
     const sx = ox + this.shakeOff.x, sy = oy + this.shakeOff.y;
     const D = this.dpr;
@@ -230,6 +265,7 @@ export class Renderer2D {
 
     const cache = this.cache!;
     g.drawImage(cache.c, cache.x0, cache.y0, cache.w, cache.h);
+    this.bits.drawStains(g);
     const viewX0 = -sx / k - 40;
     drawRoomDynamic(g, f.room, f.time, f.magnetPulse, f.dim);
     drawConveyor(g, f.machine.beltOffset, Math.min(viewX0, -200));
@@ -243,7 +279,7 @@ export class Renderer2D {
     const shake = f.machine.binShake > 0 ? Math.sin(f.machine.binShake * 60) * 4 * f.machine.binShake : 0;
     g.translate(shake, 0);
     this.bits.drawPile(g);
-    this.bits.drawPieces(g, true);
+    this.bits.drawPieces(g, 'bin');
     g.restore();
     drawBinFront(g, f.machine);
     drawBed(g, f.machine);
@@ -253,14 +289,16 @@ export class Renderer2D {
     for (const e of f.exiting) this.drawView(g, e, f.time);
     if (f.item) this.drawView(g, f.item, f.time);
     for (const c of f.crates) c.draw(g);
+    this.bits.drawPieces(g, 'back');
     drawPlate(g, f.machine);
+    this.bits.drawPlateStains(g);
     drawAppraiser(g, f.machine, f.item ? (f.item.def.height * CONFIG.objectScale * f.item.s) : 0);
     drawLever(g, f.machine);
-    this.bits.drawPieces(g, false);
+    this.bits.drawPieces(g, 'front');
     this.bits.drawParticles(g);
     const it = f.item ?? f.exiting[0] ?? null;
     if (it) {
-      const def = this.item(it.def.kind);
+      const def = it.inst;
       drawCurtain(g, it.x, def.w, def.h * it.s, f.time);
     } else drawCurtain(g, -9999, 0, 0, f.time);
 
@@ -277,6 +315,8 @@ export class Renderer2D {
       g.fillRect(CX - 440, y - 440, 880, 880);
       g.restore();
     }
+
+    if (this.portrait) drawFloorLever(g, f.machine);
 
     // finale darkness with a spotlight on the press
     if (f.dim > 0.005) {
@@ -301,8 +341,8 @@ export class Renderer2D {
   }
 
   private drawView(g: Ctx, v: ItemView, time: number) {
-    const def = this.item(v.def.kind);
-    const scale = (v.def.height * CONFIG.objectScale * U) / def.h;
+    const def = v.inst;
+    const scale = this.itemScale(v.def, def);
     g.save();
     if (v.alpha !== undefined) g.globalAlpha = clamp(v.alpha, 0, 1);
     const y = BED_Y + (v.dy ?? 0);

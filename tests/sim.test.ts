@@ -82,7 +82,7 @@ describe('crushing', () => {
 
   it('breaks the can, pays out and moves to the next object', () => {
     const sim = ready(0);
-    const ev = run(sim, 3, true);
+    const ev = run(sim, 2, true);
     const brk = ev.find((e) => e.type === 'break');
     expect(brk).toBeTruthy();
     expect(sim.money).toBe(OBJECTS[0].payout);

@@ -12,7 +12,10 @@ const POST = { l: 404, r: 952, w: 44 };
 const PLATE = { x0: 452, x1: 948 };
 const BASE = { x: 396, y: 806, w: 608 };
 export const GAUGE = { x: 942, y: 118, r: 62 };
-export const LEVER = { x: 1004, y: 560 };
+/** Pivot of the pull lever mounted on the wall beside the press. */
+export const LEVER = { x: 1046, y: 566, len: 124 };
+/** Foot of the big floor lever phones get in the foreground, where a thumb can reach it. */
+export const FLOOR_LEVER = { x: 1010, y: 1090, len: 300 };
 
 export const GEO: Geometry = {
   bedX0: 380, bedX1: 1020, bedY: BED_Y,
@@ -33,6 +36,10 @@ export interface MachineState {
   prestige: number;
   time: number;
   pressAmount: number;
+  /** lever travel 0..1 with a little spring in it */
+  lever: number;
+  /** 0..1: draws the eye to the lever (tutorial) */
+  leverGlow: number;
   auto: boolean;
   binFill: number;
   trap: number;
@@ -273,12 +280,36 @@ export function drawMachineStatic(g: Ctx, L: Levels, prestige: number) {
     }
   }
   drawBase(g, L, col);
-  // lever pivot box
-  panel(g, LEVER.x - 6, LEVER.y - 28, 40, 56, { base: '#3a4045', hi: '#545b61', lo: '#25292c', r: 5, shadow: 10 });
+  // lever: a cast plate bolted to the wall, with a conduit running back to the machine
+  g.strokeStyle = '#23272a';
+  g.lineWidth = 11;
+  g.lineCap = 'round';
+  g.beginPath();
+  g.moveTo(POST.r + POST.w - 4, LEVER.y + 58);
+  g.lineTo(LEVER.x, LEVER.y + 58);
+  g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,0.14)';
+  g.lineWidth = 2;
+  g.stroke();
+  panel(g, LEVER.x - 30, LEVER.y - 78, 60, 160, { base: '#3f464b', hi: '#666e75', lo: '#25292c', r: 7, shadow: 14 });
+  for (const [sx, sy] of [[-20, -68], [20, -68], [-20, 72], [20, 72]]) screw(g, LEVER.x + sx, LEVER.y + sy, 4, sx + sy);
+  // travel scale: up is open, down is crush
+  g.strokeStyle = 'rgba(255,255,255,0.22)';
+  g.lineWidth = 6;
+  g.beginPath();
+  g.arc(LEVER.x, LEVER.y, 44, LEVER_UP, LEVER_DOWN);
+  g.stroke();
+  g.strokeStyle = C.red;
+  g.beginPath();
+  g.arc(LEVER.x, LEVER.y, 44, LEVER_DOWN - 0.35, LEVER_DOWN);
+  g.stroke();
+  tape(g, 'PRESS', LEVER.x, LEVER.y + 54, { size: 15, anchor: 'center', rot: -0.03 });
   if (L.auto > 0) panel(g, 1070, GEO.floorY - 34, 80, 34, { base: '#3a4045', hi: '#5a6167', lo: '#25292c', r: 6, shadow: 14 });
   if (L.appraiser > 0) panel(g, POST.r + POST.w - 6, 452, 30, 36, { base: '#3a4045', hi: '#545b61', lo: '#25292c', r: 4, shadow: 8 });
 }
 
+const LEVER_UP = -1.02;
+const LEVER_DOWN = 0.42;
 const LIGHTS = ['POWER', 'HOT', 'LOCK', 'AUTO'];
 const lightPos = (i: number): [number, number] => [CX - 236 + i * 92, HOUSE.y + 126];
 
@@ -554,7 +585,6 @@ export function drawBinFront(g: Ctx, s: MachineState) {
   g.closePath();
   g.fill();
   text(g, '!', lx + 25, ly + 8, { size: 18, color: '#e3b22b', weight: 800, align: 'center' });
-  text(g, `BIN EMPTIES EVERY 8 CRUSHES${L.bin > 0 ? ` · BONUS ${L.bin * 10}%` : ''}`, BASE.x + BASE.w / 2, GEO.floorY - 6, { size: 11, color: 'rgba(40,36,30,0.7)', font: FONT.type, weight: 700, align: 'center' });
 }
 
 // ---------------------------------------------------------------- bed + trapdoor (in front of the bin, behind the object)
@@ -756,35 +786,137 @@ export function drawAppraiser(g: Ctx, s: MachineState, objTop: number) {
   }
 }
 
+/** Rubber grip along +x from `x0` to `x1`, ribbed, with a rounded end. */
+function grip(g: Ctx, x0: number, x1: number, r: number, dead: boolean) {
+  g.fillStyle = dead ? vgrad(g, -r, r, [[0, '#8d8580'], [0.5, '#5f5955'], [1, '#393532']]) : vgrad(g, -r, r, [[0, '#ee6a58'], [0.4, C.red], [1, '#6e150e']]);
+  rr(g, x0, -r, x1 - x0, r * 2, r);
+  g.fill();
+  g.strokeStyle = 'rgba(0,0,0,0.4)';
+  g.lineWidth = 1.5;
+  g.stroke();
+  g.strokeStyle = 'rgba(0,0,0,0.28)';
+  g.lineWidth = 2.5;
+  for (let x = x0 + 12; x < x1 - 12; x += 9) {
+    g.beginPath();
+    g.moveTo(x, -r + 3);
+    g.lineTo(x, r - 3);
+    g.stroke();
+  }
+  g.fillStyle = 'rgba(255,255,255,0.28)';
+  rr(g, x0 + 7, -r + 3, x1 - x0 - 16, r * 0.4, 3);
+  g.fill();
+}
+
+function leverHalo(g: Ctx, x: number, y: number, r: number, k: number, time: number) {
+  g.save();
+  g.globalCompositeOperation = 'lighter';
+  const p = 0.5 + 0.5 * Math.sin(time * 4.2);
+  const gr = g.createRadialGradient(x, y, 8, x, y, r * (1.05 + 0.25 * p));
+  gr.addColorStop(0, `rgba(255,196,107,${0.55 * k})`);
+  gr.addColorStop(1, 'rgba(255,196,107,0)');
+  g.fillStyle = gr;
+  g.fillRect(x - r * 1.4, y - r * 1.4, r * 2.8, r * 2.8);
+  g.restore();
+}
+
+/** Where the grip of the floor lever is: pulling it brings it toward you, so it drops and grows. */
+export function floorGrip(lever: number) {
+  const k = Math.min(1.08, Math.max(-0.06, lever));
+  return { x: FLOOR_LEVER.x + 14 + 10 * k, y: FLOOR_LEVER.y - FLOOR_LEVER.len * (1 - 0.36 * k), scale: 1 + 0.28 * k };
+}
+
+/** Signal-box style floor lever in the foreground: the phone's way to work the press. */
+export function drawFloorLever(g: Ctx, s: MachineState) {
+  const { x, y } = FLOOR_LEVER;
+  const h = floorGrip(s.lever);
+  g.save();
+  g.fillStyle = 'rgba(0,0,0,0.4)';
+  g.beginPath();
+  g.ellipse(x, y + 24, 92, 14, 0, 0, Math.PI * 2);
+  g.fill();
+  // cast foot with a slot
+  panel(g, x - 72, y - 20, 144, 42, { base: '#3f464b', hi: '#6a7279', lo: '#1f2325', r: 8, shadow: 16 });
+  g.fillStyle = '#0c0d0e';
+  rr(g, x - 20, y - 14, 40, 22, 6);
+  g.fill();
+  for (const sx of [-58, 58]) screw(g, x + sx, y + 1, 5.5, sx);
+  if (s.leverGlow > 0.01) leverHalo(g, h.x, h.y, 120, s.leverGlow, s.time);
+  // tapered shaft: nearer end is thicker
+  const w0 = 11, w1 = 9 * h.scale;
+  g.fillStyle = hgrad(g, x - 14, x + 22, [[0, '#4b5258'], [0.4, '#c6cbd0'], [1, '#4b5258']]);
+  g.beginPath();
+  g.moveTo(x - w0, y);
+  g.lineTo(h.x - w1, h.y);
+  g.lineTo(h.x + w1, h.y);
+  g.lineTo(x + w0, y);
+  g.closePath();
+  g.fill();
+  g.strokeStyle = 'rgba(0,0,0,0.35)';
+  g.lineWidth = 1.5;
+  g.stroke();
+  // T-grip
+  g.translate(h.x, h.y);
+  g.scale(h.scale, h.scale);
+  g.shadowColor = 'rgba(0,0,0,0.45)';
+  g.shadowBlur = 14;
+  g.shadowOffsetY = 8;
+  grip(g, -58, 58, 21, s.locked);
+  g.restore();
+}
+
+/** Centre of the wall lever's grip, for hints. */
+export function wallGrip(lever: number) {
+  const ang = LEVER_UP + lever * (LEVER_DOWN - LEVER_UP);
+  return { x: LEVER.x + Math.cos(ang) * LEVER.len, y: LEVER.y + Math.sin(ang) * LEVER.len };
+}
+
 /** The press lever on the right, worked by a robot arm once Auto Press is bought. */
 export function drawLever(g: Ctx, s: MachineState) {
   const L = s.levels.auto;
-  const { x, y } = LEVER;
-  const ang = -0.9 + s.pressAmount * 1.25;
-  const len = 92;
-  const tx = x + 14 + Math.cos(ang) * len, ty = y + Math.sin(ang) * len;
-  g.strokeStyle = hgrad(g, x, tx, [[0, '#7b8288'], [1, '#d7dce0']]);
-  g.lineWidth = 9;
+  const { x, y, len } = LEVER;
+  const ang = LEVER_UP + s.lever * (LEVER_DOWN - LEVER_UP);
+  const tx = x + Math.cos(ang) * len, ty = y + Math.sin(ang) * len;
+  if (s.leverGlow > 0.01) leverHalo(g, tx, ty, 74, s.leverGlow, s.time);
+  // shaft
+  g.save();
+  g.shadowColor = 'rgba(0,0,0,0.45)';
+  g.shadowBlur = 8;
+  g.shadowOffsetY = 6;
+  g.strokeStyle = '#5f666d';
+  g.lineWidth = 13;
   g.lineCap = 'round';
   g.beginPath();
-  g.moveTo(x + 14, y);
+  g.moveTo(x, y);
   g.lineTo(tx, ty);
   g.stroke();
+  g.restore();
+  g.strokeStyle = 'rgba(255,255,255,0.5)';
+  g.lineWidth = 3;
   g.beginPath();
-  g.arc(tx, ty, 13, 0, Math.PI * 2);
-  g.fillStyle = vgrad(g, ty - 13, ty + 13, [[0, C.redHi], [1, '#7f1d15']]);
-  g.fill();
+  g.moveTo(x, y - 3);
+  g.lineTo(tx, ty - 3);
+  g.stroke();
+  // moulded red grip
+  g.save();
+  g.translate(tx, ty);
+  g.rotate(ang);
+  grip(g, -40, 34, 13, s.locked);
+  g.restore();
   g.beginPath();
-  g.arc(x + 14, y, 7, 0, Math.PI * 2);
-  g.fillStyle = '#1a1c1e';
+  g.arc(x, y, 17, 0, Math.PI * 2);
+  g.fillStyle = vgrad(g, y - 17, y + 17, [[0, '#c9ced3'], [1, '#5b6268']]);
   g.fill();
+  g.strokeStyle = 'rgba(0,0,0,0.4)';
+  g.lineWidth = 1.5;
+  g.stroke();
+  screw(g, x, y, 7, ang);
   if (L <= 0) return;
   // robot arm: base on the floor in front of the cabinet
   const bx = 1110, by = GEO.floorY;
   const armCol = L >= 4 ? '#e0701f' : L >= 2 ? '#e3b22b' : '#c9ced3';
   const sx = bx, sy = by - 40;
   // two-bone IK toward the lever knob
-  const l1 = 170, l2 = 150;
+  const l1 = 232, l2 = 214;
   const dx = tx - sx, dy = ty - sy;
   const d = Math.min(l1 + l2 - 2, Math.hypot(dx, dy));
   const a0 = Math.atan2(dy, dx);

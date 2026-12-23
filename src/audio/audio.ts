@@ -1,5 +1,8 @@
 import type { ObjectKind } from '../config';
 import { CONFIG } from '../config';
+import type { Material } from '../r2d/bits';
+import { barSeconds, stepTime, TUNES } from './music';
+import { INSTRUMENTS, roomImpulse, SFX, SR, type Buf, type InstrumentName, type SfxName } from './synth';
 
 type Dest = AudioNode;
 
@@ -25,6 +28,44 @@ interface NoiseOpts {
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const jit = (v: number, amt = 0.05) => v * (1 + (Math.random() - 0.5) * 2 * amt);
 
+interface PlayOpts {
+  gain?: number;
+  /** playback rate: lower = bigger */
+  rate?: number;
+  jitter?: number;
+  delay?: number;
+  pan?: number;
+  /** reverb send */
+  wet?: number;
+}
+
+/** What each object sounds like while it's squeezed, when it suddenly gives, and when it goes. */
+interface Voice {
+  strain: [SfxName, number][];
+  every: number;
+  give: [SfxName, number, number?][];
+  go: [SfxName, number, number?, number?][];
+}
+const VOICES: Record<ObjectKind, Voice> = {
+  can: { strain: [['tinTick', 0.3]], every: 150, give: [['tinCrunch', 0.75]], go: [['tinCrunch', 0.9, 0.8], ['tinClatter', 0.3, 0.8, 0.05]] },
+  duck: { strain: [['squeak', 0.28]], every: 420, give: [['squeak', 0.5], ['boing', 0.3]], go: [['rubberPop', 0.9], ['squeak', 0.5, 1.35, 0.05]] },
+  melon: { strain: [['squelch', 0.3, ]], every: 190, give: [['melonCrack', 0.85], ['squelch', 0.5]], go: [['melonBurst', 1], ['squelch', 0.6, 0.8, 0.08], ['melonCrack', 0.6, 0.85]] },
+  clock: { strain: [['groan', 0.16], ['tinTick', 0.24]], every: 240, give: [['tinCrunch', 0.6, 0.85], ['bell', 0.4]], go: [['tinCrunch', 0.8, 0.75], ['glassBreak', 0.55], ['spring', 0.55, 1, 0.08], ['bell', 0.4, 0.9, 0.05]] },
+  bowling: { strain: [['stoneKnock', 0.2], ['dryCrack', 0.16]], every: 270, give: [['dryCrack', 0.8, 0.8], ['stoneKnock', 0.6]], go: [['stoneBreak', 0.95], ['ceramicBreak', 0.5, 0.7], ['dryCrack', 0.7, 0.7]] },
+  tv: { strain: [['woodCrack', 0.24], ['tinTick', 0.15]], every: 230, give: [['woodCrack', 0.75], ['glassBreak', 0.2]], go: [['woodCrack', 0.8, 0.8], ['glassBreak', 0.75], ['stoneBreak', 0.4, 1.3]] },
+  piggy: { strain: [['clayTick', 0.3]], every: 210, give: [['dryCrack', 0.7, 1.15], ['coin', 0.25]], go: [['ceramicBreak', 1], ['dryCrack', 0.6]] },
+  engine: { strain: [['groan', 0.36]], every: 420, give: [['metalCrunch', 0.8], ['groan', 0.4]], go: [['metalCrunch', 1, 0.8], ['clank', 0.7, 0.8, 0.09], ['clank', 0.5, 1.1, 0.2]] },
+  safe: { strain: [['groan', 0.4]], every: 460, give: [['metalCrunch', 0.8, 0.72], ['groan', 0.5]], go: [['metalCrunch', 1, 0.62], ['clank', 0.7, 0.6, 0.05], ['flutter', 0.7, 1, 0.15]] },
+  gold: { strain: [['groan', 0.24], ['coin', 0.1]], every: 400, give: [['clank', 0.65, 0.65], ['groan', 0.3]], go: [['clank', 0.9, 0.55], ['metalCrunch', 0.7, 0.7], ['coin', 0.5, 0.8, 0.07]] },
+  meteor: { strain: [['stoneKnock', 0.32], ['dryCrack', 0.2]], every: 240, give: [['stoneBreak', 0.6, 1.1], ['dryCrack', 0.7, 0.75]], go: [['stoneBreak', 1, 0.72], ['stoneBreak', 0.6, 1.1, 0.12], ['dryCrack', 0.8, 0.6]] },
+  diamond: { strain: [['tink', 0.24]], every: 240, give: [['dryCrack', 0.7, 1.4], ['tink', 0.5]], go: [['glassBreak', 1, 0.8], ['glassBreak', 0.7, 1.2, 0.1]] },
+};
+/** Landing sound and level for a scrap of each material. */
+const LAND: Record<Material, [SfxName, number]> = {
+  tin: ['tinClatter', 0.6], metal: ['clank', 0.4], rubber: ['boing', 0.6], flesh: ['splat', 0.6], glass: ['tink', 0.35], ceramic: ['clayTick', 0.5],
+  stone: ['stoneKnock', 0.6], wood: ['woodCrack', 0.35], paper: ['flutter', 0.05], coin: ['coin', 0.35], gold: ['clank', 0.5],
+};
+
 /** Fully procedural Web Audio engine: layered per-material sounds, strained motor, alarms. */
 export class AudioEngine {
   ctx: AudioContext | null = null;
@@ -36,12 +77,22 @@ export class AudioEngine {
   private musicDuck = 0;
   private musicOn = false;
   private musicTimer: number | undefined;
-  private nextBeat = 0;
-  private beatIdx = 0;
   private noiseBuf!: AudioBuffer;
   private volume = CONFIG.audio.masterVolume;
   private muted = false;
   private voices = 0;
+  // modelled sounds: computed in small slices from page load, so nothing stalls on the first press
+  private takes = new Map<string, (Buf | AudioBuffer)[]>();
+  private jobs: (() => void)[] = [];
+  private musicReady = false;
+  private lastTake = new Map<string, number>();
+  private room!: GainNode;
+  private musicRoom!: GainNode;
+  private pump!: GainNode;
+  private tune = 0;
+  private bar = 0;
+  private barAt = 0;
+  private energy = 0;
 
   // continuous voices
   private motorGain!: GainNode;
@@ -50,11 +101,93 @@ export class AudioEngine {
   private motorFilter!: BiquadFilterNode;
   private hissGain!: GainNode;
   private beltGain!: GainNode;
-  private ringGain!: GainNode;
   private lastHit = 0;
   private lastStrain = 0;
   private lastCoin = 0;
   private coinChain = 0;
+
+  constructor() {
+    if (typeof Worker === 'undefined') return;
+    try {
+      const w = new Worker(new URL('./synthWorker.ts', import.meta.url), { type: 'module' });
+      w.onmessage = (e: MessageEvent<{ key: string; buf?: Buf }>) => {
+        if (e.data.buf) this.store(e.data.key, e.data.buf);
+        else this.musicReady = true;
+      };
+      w.onerror = () => this.synthHere();
+    } catch {
+      this.synthHere();
+    }
+  }
+  /** No worker available: do it here in small slices. */
+  private synthHere() {
+    if (this.jobs.length || this.musicReady) return;
+    const r = Math.random;
+    for (const [name, snd] of Object.entries(SFX)) for (let i = 0; i < Math.min(2, snd.n); i++) this.jobs.push(() => this.store('s:' + name, snd.make(r)));
+    for (const [name, ins] of Object.entries(INSTRUMENTS)) for (const n of ins.notes) this.jobs.push(() => this.store(`i:${name}:${n}`, ins.make(r, n)));
+    const work = () => {
+      const t0 = performance.now();
+      while (this.jobs.length && performance.now() - t0 < 5) this.jobs.shift()!();
+      if (this.jobs.length) setTimeout(work, 14);
+      else this.musicReady = true;
+    };
+    work();
+  }
+  private store(key: string, b: Buf) {
+    const list = this.takes.get(key);
+    if (list) list.push(b);
+    else this.takes.set(key, [b]);
+  }
+  /** One of the takes, never the same one twice running. */
+  private take(key: string): AudioBuffer | null {
+    const list = this.takes.get(key);
+    const c = this.ctx;
+    if (!list || !c) return null;
+    let i = Math.floor(Math.random() * list.length);
+    if (list.length > 1 && i === this.lastTake.get(key)) i = (i + 1) % list.length;
+    this.lastTake.set(key, i);
+    const b = list[i];
+    if (!(b instanceof Float32Array)) return b;
+    const ab = c.createBuffer(1, b.length, SR);
+    ab.getChannelData(0).set(b);
+    list[i] = ab;
+    return ab;
+  }
+  private play(name: SfxName, o: PlayOpts = {}) {
+    const c = this.ctx;
+    if (!c || this.voices > 48) return;
+    const b = this.take('s:' + name);
+    if (!b) return;
+    const src = c.createBufferSource();
+    src.buffer = b;
+    src.playbackRate.value = (o.rate ?? 1) * jit(1, o.jitter ?? 0.09);
+    const g = c.createGain();
+    g.gain.value = (o.gain ?? 1) * jit(1, 0.12);
+    src.connect(g).connect(this.sfx);
+    let send: GainNode | null = null;
+    if (o.wet !== 0) {
+      send = c.createGain();
+      send.gain.value = o.wet ?? 0.22;
+      g.connect(send).connect(this.room);
+    }
+    this.voices++;
+    src.onended = () => {
+      this.voices--;
+      src.disconnect();
+      g.disconnect();
+      send?.disconnect();
+    };
+    src.start(c.currentTime + (o.delay ?? 0));
+  }
+  /** Dip the music for a moment so a hit lands. */
+  private punch(depth: number, back = 0.5) {
+    const c = this.ctx;
+    if (!c) return;
+    const g = this.pump.gain, t = c.currentTime;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(1 - depth, t, 0.012);
+    g.setTargetAtTime(1, t + 0.09, back / 3);
+  }
 
   /** Create / resume the context. Must be called from a user gesture. */
   unlock() {
@@ -120,7 +253,26 @@ export class AudioEngine {
     this.muffle.connect(comp);
     this.musicGain = c.createGain();
     this.musicGain.gain.value = 0;
-    this.musicGain.connect(this.sfx);
+    this.pump = c.createGain();
+    this.musicGain.connect(this.pump).connect(this.sfx);
+    // the workshop's own echo
+    this.room = c.createGain();
+    this.musicRoom = c.createGain();
+    const conv = c.createConvolver();
+    const [l, r] = roomImpulse(Math.random);
+    const ir = c.createBuffer(2, l.length, SR);
+    ir.getChannelData(0).set(l);
+    ir.getChannelData(1).set(r);
+    conv.buffer = ir;
+    const wet = c.createGain();
+    wet.gain.value = 0.9;
+    this.room.connect(conv).connect(wet).connect(this.muffle);
+    // music has its own quieter send, after its volume and dips
+    const mc = c.createConvolver();
+    mc.buffer = ir;
+    const mw = c.createGain();
+    mw.gain.value = 0.28;
+    this.musicRoom.connect(mc).connect(mw).connect(this.musicGain);
     comp.connect(this.master);
     this.master.connect(c.destination);
 
@@ -167,10 +319,6 @@ export class AudioEngine {
     hum.connect(hg).connect(this.sfx);
     hum.start();
 
-    // alarm clock ringing bus
-    this.ringGain = c.createGain();
-    this.ringGain.gain.value = 1;
-    this.ringGain.connect(this.sfx);
   }
 
   private loopNoise(freq: number, q: number, type: BiquadFilterType) {
@@ -259,6 +407,8 @@ export class AudioEngine {
     const c = this.ctx;
     if (!c) return;
     const t = c.currentTime;
+    // the band digs in while the press is working
+    this.energy += (Math.max(load, heat) - this.energy) * 0.01;
     const strain = Math.pow(heat, 1.5);
     const f = 44 + 18 * moving + 26 * load + 52 * strain;
     this.motorO1.frequency.setTargetAtTime(f, t, 0.06);
@@ -275,149 +425,51 @@ export class AudioEngine {
   /** First contact of the plate with an object. intensity 0..1 */
   impact(intensity: number) {
     const i = Math.min(1, Math.max(0.15, intensity));
-    this.tone(jit(150), 0.28, 'sine', 0.55 * i, { slide: 0.32 });
-    this.noise(0.14, { type: 'lowpass', f0: 1100, f1: 160, gain: 0.5 * i, q: 0.7 });
-    this.tone(jit(420), 0.22, 'triangle', 0.07 * i, { slide: 0.9 });
-    this.tone(jit(1180), 0.12, 'sine', 0.04 * i);
+    this.play('contact', { gain: 0.35 + 0.55 * i, rate: 1.15 - 0.3 * i });
   }
 
   /** Called repeatedly while crushing. `intensity` 0..1, `progress` damage 0..1. */
-  strain(kind: ObjectKind, intensity: number, progress: number): number {
+  strain(kind: ObjectKind, intensity: number, progress: number) {
+    const v = VOICES[kind];
     const now = performance.now();
-    const interval = kind === 'clock' ? 70 : 260 - 170 * intensity;
-    if (now - this.lastStrain < interval) return interval;
-    this.lastStrain = now;
-    const I = Math.min(1, intensity) * 1.5;
-    switch (kind) {
-      case 'can':
-        this.noise(rnd(0.03, 0.07), { f0: jit(3600, 0.3), q: 1.4, gain: 0.16 * I });
-        this.tone(jit(900 + 700 * progress, 0.2), 0.06, 'triangle', 0.05 * I, { slide: 0.5 });
-        this.noise(0.12, { type: 'lowpass', f0: 500, f1: 200, gain: 0.1 * I });
-        break;
-      case 'duck': {
-        const f = 650 + 900 * progress;
-        this.tone(jit(f), 0.16, 'sine', 0.12 * I, { slide: 1.35, vib: [26, 40] });
-        this.tone(jit(f * 2.02), 0.14, 'sine', 0.04 * I, { slide: 1.3 });
-        this.noise(0.1, { type: 'bandpass', f0: 1600, gain: 0.04 * I });
-        break;
-      }
-      case 'melon':
-        this.noise(rnd(0.12, 0.22), { type: 'lowpass', f0: jit(380, 0.3), f1: 140, gain: 0.2 * I, q: 1.4 });
-        this.tone(jit(95 - 25 * progress), 0.2, 'sine', 0.12 * I, { slide: 0.7 });
-        if (Math.random() < 0.25 + 0.5 * progress) this.noise(0.05, { f0: jit(2100, 0.3), q: 2.5, gain: 0.2 * I });
-        break;
-      case 'clock':
-        this.bellRing(0.1 + 0.06 * I);
-        if (Math.random() < 0.35) this.noise(0.05, { f0: jit(4200, 0.3), q: 2, gain: 0.08 * I });
-        break;
-      case 'bowling':
-        this.noise(rnd(0.05, 0.12), { f0: jit(2200, 0.3), q: 2, gain: 0.14 * I });
-        this.tone(jit(150 - 30 * progress), 0.2, 'sine', 0.14 * I, { slide: 0.8 });
-        break;
-      case 'tv':
-        this.tone(jit(120 + 160 * progress), 0.12, 'sawtooth', 0.06 * I, { vib: [50, 20] });
-        this.noise(0.08, { type: 'highpass', f0: 4200, gain: 0.07 * I });
-        if (Math.random() < 0.4) this.noise(0.04, { f0: jit(3000, 0.3), q: 2, gain: 0.16 * I });
-        break;
-      case 'piggy':
-        this.tone(jit(1800 + 900 * progress, 0.2), 0.07, 'triangle', 0.07 * I, { slide: 1.2 });
-        this.noise(rnd(0.03, 0.07), { f0: jit(3200, 0.3), q: 1.8, gain: 0.13 * I });
-        break;
-      case 'engine':
-        this.tone(jit(78 - 10 * progress), 0.28, 'sawtooth', 0.09 * I, { slide: 0.8 });
-        this.noise(0.18, { type: 'lowpass', f0: 600, f1: 150, gain: 0.16 * I });
-        if (Math.random() < 0.3) this.tone(jit(1400), 0.08, 'sine', 0.07 * I, { slide: 0.6 });
-        break;
-      case 'safe':
-        this.tone(jit(62), 0.3, 'sine', 0.2 * I, { slide: 0.85 });
-        this.noise(0.2, { type: 'lowpass', f0: 380, f1: 120, gain: 0.18 * I });
-        if (Math.random() < 0.35) this.tone(jit(700), 0.12, 'triangle', 0.06 * I, { slide: 0.7 });
-        break;
-      case 'gold':
-        this.tone(jit(900 + 500 * progress), 0.2, 'sine', 0.09 * I, { slide: 1.15, vib: [9, 25] });
-        this.noise(0.08, { f0: jit(5200, 0.2), q: 1.2, gain: 0.05 * I });
-        break;
-      case 'meteor':
-        this.noise(0.22, { type: 'lowpass', f0: 240, f1: 90, gain: 0.26 * I, q: 1.2 });
-        if (Math.random() < 0.3 + 0.5 * progress) this.noise(0.04, { f0: jit(3400, 0.3), q: 2.5, gain: 0.18 * I });
-        this.tone(jit(50 + 30 * progress), 0.25, 'sine', 0.14 * I);
-        break;
-      case 'diamond':
-        this.tone(1700 + 2600 * progress, 0.26, 'sine', 0.1 * I, { vib: [7 + 12 * progress, 30] });
-        this.tone((1700 + 2600 * progress) * 1.5, 0.2, 'sine', 0.04 * I);
-        if (Math.random() < 0.4) this.noise(0.03, { f0: jit(7000, 0.2), q: 3, gain: 0.07 * I });
-        break;
-    }
-    return interval;
+    if (now < this.lastStrain) return;
+    this.lastStrain = now + v.every * rnd(0.45, 1.7) * (1.25 - 0.55 * intensity);
+    const [name, gain] = v.strain[Math.floor(Math.random() * v.strain.length)];
+    const up = kind === 'diamond' || kind === 'duck' ? 1 + 0.5 * progress : 1 - 0.15 * progress;
+    this.play(name, { gain: gain * (0.45 + 0.75 * intensity), rate: up, jitter: 0.16, wet: 0.14 });
+    if (kind === 'clock' && Math.random() < 0.3) this.play('bell', { gain: 0.14, rate: 1 - 0.2 * progress });
   }
 
-  private bellRing(gain: number) {
-    const base = jit(1850, 0.03);
-    this.tone(base, 0.28, 'sine', gain * 0.5, { dest: this.ringGain });
-    this.tone(base * 1.504, 0.22, 'sine', gain * 0.35, { dest: this.ringGain });
-    this.tone(base * 2.76, 0.14, 'sine', gain * 0.22, { dest: this.ringGain });
-    this.tone(base * 0.5, 0.2, 'triangle', gain * 0.2, { dest: this.ringGain });
+  /** It suddenly gives way a bit. k ~0.4..1.6 = size of the drop. */
+  crunch(kind: ObjectKind, k: number, progress: number) {
+    const g = Math.min(1.15, 0.45 + 0.45 * k);
+    for (const [name, gain, rate] of VOICES[kind].give) this.play(name, { gain: gain * g, rate: (rate ?? 1) * (1.08 - 0.16 * k), jitter: 0.14 });
+    if (kind === 'can' && progress < 0.4 && Math.random() < 0.6) this.play('spray', { gain: 0.4 });
+    this.punch(0.15 * g, 0.25);
   }
 
-  /** Damage stage crossed (1..3): a crack that gets louder. */
-  stage(kind: ObjectKind, stage: number) {
-    const k = 0.5 + stage * 0.2;
-    this.noise(0.09, { f0: jit(1500 + 600 * stage, 0.2), q: 1.8, gain: 0.35 * k });
-    this.tone(jit(300 - stage * 40), 0.16, 'sine', 0.2 * k, { slide: 0.5 });
-    if (kind === 'melon') this.noise(0.18, { type: 'lowpass', f0: 900, f1: 200, gain: 0.25 * k });
-    if (kind === 'clock') this.tone(jit(3200), 0.12, 'sine', 0.08 * k, { slide: 0.8 });
-    if (kind === 'duck') this.tone(jit(1400), 0.12, 'sine', 0.1 * k, { slide: 1.5, vib: [30, 60] });
-    if (kind === 'tv') this.tone(jit(2800), 0.18, 'sawtooth', 0.07 * k, { slide: 0.3 });
-    if (kind === 'piggy') this.tone(jit(3600), 0.1, 'triangle', 0.09 * k, { slide: 0.7 });
-    if (kind === 'engine') this.tone(jit(220), 0.25, 'triangle', 0.14 * k, { slide: 0.5 });
-    if (kind === 'safe') this.noise(0.25, { type: 'lowpass', f0: 500, f1: 110, gain: 0.3 * k });
-    if (kind === 'meteor') this.noise(0.3, { type: 'lowpass', f0: 1200, f1: 120, gain: 0.3 * k });
-    if (kind === 'diamond') {
-      this.tone(jit(2400 + stage * 500), 0.6, 'sine', 0.09 * k);
-      this.tone(jit(3600 + stage * 700), 0.5, 'sine', 0.05 * k, { delay: 0.04 });
-    }
-    if (kind === 'bowling') this.noise(0.12, { f0: jit(2800, 0.2), q: 2.5, gain: 0.2 * k });
+  /** The plate meets the bed (hard) or bottoms out on a flattened husk. */
+  slam(_kind: ObjectKind, hard: boolean) {
+    this.play('slam', { gain: hard ? 0.95 : 0.4, rate: hard ? 1 : 1.25, wet: 0.35 });
+    this.punch(hard ? 0.55 : 0.25);
+  }
+  lever(down: boolean) {
+    this.play('lever', { gain: down ? 0.34 : 0.2, rate: down ? 1 : 1.2, wet: 0.1 });
+  }
+  trapdoor() {
+    this.play('trapdoor', { gain: 0.42 });
+  }
+  /** The bed flips a husk into the air. */
+  toss() {
+    this.play('tossAir', { gain: 0.5 });
   }
 
   breakSound(kind: ObjectKind, risk: boolean) {
-    switch (kind) {
-      case 'can':
-        for (let i = 0; i < 9; i++) this.noise(rnd(0.02, 0.06), { f0: rnd(2500, 6500), q: 1.5, gain: rnd(0.12, 0.26), delay: i * rnd(0.01, 0.035) });
-        this.tone(jit(190), 0.2, 'sine', 0.4, { slide: 0.4 });
-        this.noise(0.25, { type: 'lowpass', f0: 1400, f1: 300, gain: 0.3 });
-        this.noise(0.35, { type: 'highpass', f0: 6000, gain: 0.08, delay: 0.04 }); // fizz
-        break;
-      case 'duck':
-        this.tone(jit(560), 0.14, 'sine', 0.5, { slide: 0.22 });
-        this.noise(0.12, { type: 'lowpass', f0: 2400, f1: 300, gain: 0.35 });
-        this.tone(jit(1750), 0.34, 'sine', 0.2, { slide: 0.55, vib: [22, 80], delay: 0.03 });
-        this.tone(jit(2400), 0.2, 'sine', 0.07, { slide: 0.6, delay: 0.05 });
-        break;
-      case 'melon':
-        this.tone(jit(105), 0.45, 'sine', 0.75, { slide: 0.4 });
-        this.noise(0.5, { type: 'lowpass', f0: 2200, f1: 180, gain: 0.55, q: 0.6 });
-        this.noise(0.1, { f0: 2600, q: 1.2, gain: 0.35 });
-        for (let i = 0; i < 7; i++) this.noise(rnd(0.05, 0.12), { type: 'bandpass', f0: rnd(450, 900), q: 1.8, gain: rnd(0.1, 0.22), delay: 0.08 + i * rnd(0.03, 0.07) });
-        break;
-      case 'clock':
-        // glass
-        for (let i = 0; i < 26; i++) this.tone(rnd(3200, 9500), rnd(0.05, 0.22), 'sine', rnd(0.03, 0.08), { delay: rnd(0, 0.4) });
-        this.noise(0.35, { type: 'highpass', f0: 5200, gain: 0.3 });
-        this.tone(jit(130), 0.35, 'sine', 0.55, { slide: 0.4 });
-        this.noise(0.22, { type: 'lowpass', f0: 1800, f1: 250, gain: 0.45 });
-        // spring boing
-        this.tone(jit(180), 0.7, 'sine', 0.22, { slide: 1.0, vib: [11, 60], delay: 0.06 });
-        this.tone(jit(360), 0.6, 'triangle', 0.08, { vib: [13, 70], delay: 0.08 });
-        // gears clatter
-        for (let i = 0; i < 7; i++) this.tone(rnd(900, 2100), 0.05, 'square', 0.04, { delay: 0.15 + i * rnd(0.04, 0.09) });
-        // final bell
-        this.bellRing(0.2);
-        break;
-    }
-    this.breakExtra(kind);
+    for (const [name, gain, rate, delay] of VOICES[kind].go) this.play(name, { gain, rate, delay, wet: 0.32 });
+    this.punch(0.4);
     if (risk) {
-      this.tone(880, 0.18, 'sine', 0.12, { delay: 0.12 });
-      this.tone(1318, 0.3, 'sine', 0.12, { delay: 0.22 });
+      this.tone(880, 0.18, 'sine', 0.08, { delay: 0.12 });
+      this.tone(1318, 0.3, 'sine', 0.08, { delay: 0.22 });
     }
   }
 
@@ -427,8 +479,8 @@ export class AudioEngine {
     if (now - this.lastCoin > 600) this.coinChain = 0;
     this.lastCoin = now;
     const f = 1040 * Math.pow(1.0595, Math.min(12, this.coinChain++) + n * 0.2);
-    this.tone(f, 0.12, 'sine', 0.15);
-    this.tone(f * 2.01, 0.1, 'sine', 0.06);
+    this.tone(f, 0.12, 'sine', 0.07);
+    this.play('coin', { gain: 0.26, rate: 0.8 + 0.035 * Math.min(12, this.coinChain), jitter: 0.02, wet: 0.08 });
   }
 
   overheat() {
@@ -448,40 +500,23 @@ export class AudioEngine {
     this.tone(990, 0.3, 'sine', 0.12, { delay: 0.12 });
   }
 
-  /** Debris clatter. Throttled. */
-  debrisHit(kind: string, speed: number) {
+  /** A scrap lands. Bigger and faster is louder and lower. */
+  debrisHit(mat: Material, speed: number, size: number) {
     const now = performance.now();
-    if (now - this.lastHit < 22) return;
-    if (Math.random() > 0.55) return;
+    const big = size > 30;
+    if (now - this.lastHit < (big ? 14 : 34)) return;
     this.lastHit = now;
-    const v = Math.min(1, speed / 12) * 1.4;
-    switch (kind) {
-      case 'shard':
-      case 'dome':
-        this.tone(rnd(2400, 4800), 0.07, 'triangle', 0.05 * v + 0.01);
-        this.noise(0.03, { f0: 4500, q: 1.5, gain: 0.05 * v });
-        break;
-      case 'gear':
-        this.tone(rnd(900, 1500), 0.11, 'square', 0.04 * v + 0.008, { slide: 0.8 });
-        break;
-      case 'glass':
-        this.tone(rnd(4800, 8000), 0.1, 'sine', 0.05 * v + 0.008);
-        break;
-      case 'spring':
-        this.tone(rnd(500, 700), 0.2, 'sine', 0.05 * v + 0.01, { vib: [14, 30] });
-        break;
-      case 'melon':
-        this.noise(0.1, { type: 'lowpass', f0: 600, f1: 200, gain: 0.12 * v + 0.01 });
-        break;
-      default:
-        this.noise(0.05, { type: 'lowpass', f0: 1500, f1: 300, gain: 0.07 * v + 0.01 });
-    }
+    const [name, gain] = LAND[mat];
+    const v = Math.min(1, speed / 900);
+    const m = Math.min(1, size / 70);
+    if (v < 0.12) return;
+    this.play(name, { gain: gain * v * (0.25 + 0.95 * m), rate: 1.45 - 0.75 * m, jitter: 0.16, wet: 0.16 });
   }
 
   binEmpty() {
     this.noise(0.9, { type: 'lowpass', f0: 500, f1: 120, gain: 0.5, attack: 0.05 });
     this.tone(95, 0.5, 'sine', 0.4, { slide: 0.6 });
-    for (let i = 0; i < 5; i++) this.tone(rnd(300, 800), 0.1, 'triangle', 0.05, { delay: i * 0.09 });
+    for (let i = 0; i < 6; i++) this.play(i % 2 ? 'clank' : 'tinClatter', { gain: rnd(0.2, 0.45), rate: rnd(0.6, 1.1), delay: i * rnd(0.05, 0.12), wet: 0.4 });
   }
 
   /** Soft UI click for selecting objects. */
@@ -495,83 +530,16 @@ export class AudioEngine {
     this.noise(0.5, { type: 'lowpass', f0: 600, f1: 180, gain: 0.08 });
   }
 
-  private glassShatter(n: number, gain = 0.07) {
-    for (let i = 0; i < n; i++) this.tone(rnd(3200, 9500), rnd(0.05, 0.22), 'sine', rnd(0.03, gain), { delay: rnd(0, 0.45) });
-    this.noise(0.35, { type: 'highpass', f0: 5200, gain: 0.28 });
-  }
-
   private coinShower(n: number, span: number) {
-    for (let i = 0; i < n; i++) {
-      const f = rnd(1900, 4400);
-      this.tone(f, 0.11, 'sine', rnd(0.03, 0.07), { delay: rnd(0, span) });
-      this.tone(f * 1.5, 0.08, 'sine', 0.02, { delay: rnd(0, span) });
-    }
-  }
-
-  /** Break layers for the objects added in Phase 2. */
-  private breakExtra(kind: ObjectKind) {
-    switch (kind) {
-      case 'bowling':
-        this.tone(jit(88), 0.35, 'sine', 0.7, { slide: 0.4 });
-        this.noise(0.3, { type: 'lowpass', f0: 2400, f1: 200, gain: 0.5 });
-        this.noise(0.08, { f0: 3200, q: 1.5, gain: 0.4 });
-        for (let i = 0; i < 12; i++) this.tone(rnd(1800, 5200), 0.08, 'triangle', rnd(0.03, 0.08), { delay: 0.05 + i * rnd(0.02, 0.05) });
-        break;
-      case 'tv':
-        this.tone(jit(190), 0.28, 'sine', 0.55, { slide: 0.3 });
-        this.noise(0.25, { type: 'lowpass', f0: 2000, f1: 240, gain: 0.45 });
-        this.tone(3200, 0.28, 'sawtooth', 0.12, { slide: 0.06, delay: 0.02 });
-        this.glassShatter(30);
-        for (let i = 0; i < 9; i++) this.noise(0.04, { f0: rnd(2500, 6000), q: 2, gain: rnd(0.1, 0.22), delay: 0.1 + i * rnd(0.03, 0.08) });
-        break;
-      case 'piggy':
-        this.tone(jit(300), 0.2, 'sine', 0.45, { slide: 0.4 });
-        this.noise(0.3, { f0: 2400, f1: 6500, q: 0.9, gain: 0.38 });
-        for (let i = 0; i < 10; i++) this.tone(rnd(1500, 3400), 0.1, 'triangle', rnd(0.04, 0.09), { delay: i * rnd(0.01, 0.04) });
-        this.coinShower(26, 0.95);
-        break;
-      case 'engine':
-        this.tone(jit(66), 0.5, 'sawtooth', 0.35, { slide: 0.5 });
-        this.noise(0.45, { type: 'lowpass', f0: 1600, f1: 140, gain: 0.55 });
-        for (let i = 0; i < 9; i++) this.tone(rnd(1100, 2300), 0.16, 'sine', rnd(0.06, 0.12), { slide: 0.85, delay: 0.03 + i * rnd(0.025, 0.06) });
-        this.noise(0.6, { type: 'highpass', f0: 4400, f1: 2200, gain: 0.16, delay: 0.1 });
-        break;
-      case 'safe':
-        this.tone(jit(58), 0.6, 'sine', 0.85, { slide: 0.45 });
-        this.noise(0.5, { type: 'lowpass', f0: 1100, f1: 90, gain: 0.55 });
-        this.tone(jit(410), 0.5, 'triangle', 0.16, { slide: 0.96, delay: 0.04 });
-        this.tone(jit(615), 0.4, 'triangle', 0.1, { slide: 0.96, delay: 0.04 });
-        this.noise(0.9, { type: 'highpass', f0: 5000, gain: 0.07, attack: 0.1, delay: 0.1 });
-        break;
-      case 'gold':
-        this.tone(jit(95), 0.4, 'sine', 0.55, { slide: 0.5 });
-        this.noise(0.25, { type: 'lowpass', f0: 1500, f1: 200, gain: 0.35 });
-        this.noise(0.8, { type: 'highpass', f0: 7000, gain: 0.12, attack: 0.04 });
-        [1568, 2093, 2637, 3136].forEach((f, i) => this.tone(f, 0.5, 'sine', 0.07, { delay: 0.08 + i * 0.07 }));
-        break;
-      case 'meteor':
-        this.tone(jit(52), 0.9, 'sine', 0.95, { slide: 0.4 });
-        this.noise(0.9, { type: 'lowpass', f0: 3200, f1: 90, gain: 0.7, q: 0.5 });
-        this.noise(0.15, { f0: 2800, q: 1.1, gain: 0.45 });
-        for (let i = 0; i < 12; i++) this.noise(rnd(0.03, 0.08), { f0: rnd(2500, 6500), q: 2, gain: rnd(0.1, 0.25), delay: 0.1 + i * rnd(0.04, 0.09) });
-        this.noise(1.1, { type: 'highpass', f0: 5000, f1: 9000, gain: 0.1, attack: 0.15, delay: 0.1 });
-        break;
-      case 'diamond':
-        this.glassShatter(40, 0.1);
-        this.tone(jit(48), 1.2, 'sine', 0.7, { slide: 0.5 });
-        [2093, 2637, 3136, 4186].forEach((f, i) => this.tone(f, 1.4, 'sine', 0.1, { delay: i * 0.05 }));
-        break;
-      default:
-        break;
-    }
+    for (let i = 0; i < n; i++) this.play('coin', { gain: rnd(0.12, 0.3), rate: rnd(0.85, 1.3), delay: rnd(0, span) });
   }
 
   // ---------------------------------------------------------------- shop + powerups
   /** Upgrade bought: a ratchet clunk and a bright ting that climbs with the level. */
   purchase(level: number, max: number) {
     const k = level / max;
-    this.tone(jit(180), 0.12, 'square', 0.1, { slide: 0.5 });
-    this.noise(0.06, { f0: 2400, q: 1.6, gain: 0.2 });
+    this.play('lever', { gain: 0.5, rate: 0.85 });
+    this.play('clank', { gain: 0.3, rate: 1.4, delay: 0.04 });
     const f = 620 * Math.pow(2, k * 1.4);
     this.tone(f, 0.28, 'sine', 0.13, { delay: 0.06 });
     this.tone(f * 1.5, 0.22, 'sine', 0.07, { delay: 0.09 });
@@ -634,13 +602,12 @@ export class AudioEngine {
   }
 
   crateLand() {
-    this.tone(jit(85), 0.35, 'sine', 0.6, { slide: 0.4 });
-    this.noise(0.18, { type: 'lowpass', f0: 1100, f1: 150, gain: 0.45 });
-    this.tone(jit(420), 0.18, 'triangle', 0.08, { slide: 0.8 });
+    this.play('contact', { gain: 0.9, rate: 0.8 });
+    this.play('woodCrack', { gain: 0.5, rate: 0.8 });
   }
   crateOpen() {
-    this.noise(0.12, { f0: 1600, q: 1.3, gain: 0.3 });
-    this.tone(jit(300), 0.2, 'triangle', 0.14, { slide: 2.2 });
+    this.play('woodCrack', { gain: 0.6 });
+    this.play('flutter', { gain: 0.6, delay: 0.05 });
     this.noise(0.6, { type: 'highpass', f0: 4800, gain: 0.1, attack: 0.04, delay: 0.05 });
   }
 
@@ -722,15 +689,14 @@ export class AudioEngine {
   }
 
   // ---------------------------------------------------------------- music
-  /** A slow, procedural industrial score: a minor-key pad, a soft bass pulse and sparse plucks. */
+  /** The soundtrack (see music.ts): three tunes in rotation, scheduled a little ahead. */
   startMusic() {
     const c = this.ctx;
     if (!c || this.musicOn) return;
     this.musicOn = true;
-    this.nextBeat = c.currentTime + 0.2;
-    this.beatIdx = 0;
+    this.barAt = c.currentTime + 0.5;
     this.applyMusic();
-    this.musicTimer = window.setInterval(() => this.scheduleMusic(), 120);
+    this.musicTimer = window.setInterval(() => this.scheduleMusic(), 150);
   }
   stopMusic() {
     this.musicOn = false;
@@ -747,7 +713,7 @@ export class AudioEngine {
   }
   private applyMusic() {
     if (!this.ctx || !this.musicGain) return;
-    this.musicGain.gain.setTargetAtTime(this.musicLevel * 0.3 * (1 - this.musicDuck), this.ctx.currentTime, this.musicDuck > 0.5 ? 0.25 : 0.6);
+    this.musicGain.gain.setTargetAtTime(this.musicLevel * 1.1 * (1 - this.musicDuck), this.ctx.currentTime, this.musicDuck > 0.5 ? 0.25 : 0.6);
   }
   /** 0..1: close the master low-pass for slow motion. */
   setMuffle(m: number) {
@@ -757,87 +723,51 @@ export class AudioEngine {
 
   private scheduleMusic() {
     const c = this.ctx;
-    if (!c || !this.musicOn) return;
-    const BEAT = 60 / 84;
-    const chords = [
-      [110, 130.81, 164.81, 220], // Am
-      [87.31, 110, 130.81, 164.81], // Fmaj7
-      [130.81, 164.81, 196, 261.63], // C
-      [98, 123.47, 146.83, 196], // G
-    ];
-    while (this.nextBeat < c.currentTime + 0.5) {
-      const t = this.nextBeat;
-      const beat = this.beatIdx;
-      const bar = Math.floor(beat / 4);
-      const chord = chords[Math.floor(bar / 2) % 4];
-      // pad: re-struck every two bars with a long swell
-      if (beat % 8 === 0) {
-        for (const f of chord) {
-          for (const det of [-7, 7]) {
-            const o = c.createOscillator();
-            o.type = 'sawtooth';
-            o.frequency.value = f;
-            o.detune.value = det;
-            const lp = c.createBiquadFilter();
-            lp.type = 'lowpass';
-            lp.frequency.setValueAtTime(260, t);
-            lp.frequency.linearRampToValueAtTime(720, t + BEAT * 4);
-            lp.frequency.linearRampToValueAtTime(240, t + BEAT * 8);
-            const g = c.createGain();
-            g.gain.setValueAtTime(0.0001, t);
-            g.gain.linearRampToValueAtTime(0.028, t + BEAT * 3);
-            g.gain.linearRampToValueAtTime(0.0001, t + BEAT * 8.2);
-            o.connect(lp).connect(g).connect(this.musicGain);
-            o.start(t);
-            o.stop(t + BEAT * 8.4);
-          }
-        }
+    if (!c || !this.musicOn || !this.musicReady) return;
+    // after a pause or a hidden tab, pick up from now rather than rushing to catch up
+    if (this.barAt < c.currentTime - 0.1) this.barAt = c.currentTime + 0.1;
+    while (this.barAt < c.currentTime + 0.6) {
+      const t = TUNES[this.tune];
+      for (const n of t.bar(this.bar, Math.random)) {
+        if (n.hot && this.energy < 0.35) continue;
+        const at = this.barAt + stepTime(t, n.at) + rnd(0, 0.007);
+        this.note(n.inst, n.midi, Math.max(c.currentTime, at), n.len ? (n.len * 60) / t.bpm / 4 : 0, n.vel * rnd(0.88, 1.06), n.pan ?? 0);
       }
-      // bass pulse on 1 and 3
-      if (beat % 2 === 0) {
-        const o = c.createOscillator();
-        o.type = 'sine';
-        o.frequency.value = chord[0] / 2;
-        const g = c.createGain();
-        g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + BEAT * 1.6);
-        o.connect(g).connect(this.musicGain);
-        o.start(t);
-        o.stop(t + BEAT * 1.7);
+      this.barAt += barSeconds(t);
+      if (++this.bar >= t.bars) {
+        this.bar = 0;
+        this.tune = (this.tune + 1) % TUNES.length;
+        this.barAt += 2.5;
       }
-      // quiet ticks on the off-beats
-      if (beat % 2 === 1) {
-        const src = c.createBufferSource();
-        src.buffer = this.noiseBuf;
-        const hp = c.createBiquadFilter();
-        hp.type = 'highpass';
-        hp.frequency.value = 7000;
-        const g = c.createGain();
-        g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(0.03, t + 0.005);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
-        src.connect(hp).connect(g).connect(this.musicGain);
-        src.start(t, Math.random());
-        src.stop(t + 0.08);
-      }
-      // sparse plucks, an octave or two up
-      if (Math.random() < 0.3) {
-        const f = chord[Math.floor(Math.random() * chord.length)] * (Math.random() < 0.5 ? 2 : 4);
-        const o = c.createOscillator();
-        o.type = 'triangle';
-        o.frequency.value = f;
-        const g = c.createGain();
-        g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(0.05, t + 0.01);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
-        o.connect(g).connect(this.musicGain);
-        o.start(t);
-        o.stop(t + 1);
-      }
-      this.beatIdx++;
-      this.nextBeat += BEAT / 2; // eighth notes
     }
+  }
+
+  private note(inst: InstrumentName, midi: number, at: number, dur: number, vel: number, pan: number) {
+    const c = this.ctx!;
+    const notes = INSTRUMENTS[inst].notes;
+    let near = notes[0];
+    for (const n of notes) if (Math.abs(n - midi) < Math.abs(near - midi)) near = n;
+    const b = this.take(`i:${inst}:${near}`);
+    if (!b) return;
+    const src = c.createBufferSource();
+    src.buffer = b;
+    if (midi) src.playbackRate.value = Math.pow(2, (midi - near) / 12);
+    const g = c.createGain();
+    g.gain.setValueAtTime(vel * 0.5, at);
+    if (dur) g.gain.setTargetAtTime(0, at + dur * 0.95, inst === 'keys' || inst === 'vibes' ? 0.12 : 0.045);
+    const p = c.createStereoPanner?.();
+    if (p) {
+      p.pan.value = pan;
+      src.connect(g).connect(p).connect(this.musicGain);
+    } else src.connect(g).connect(this.musicGain);
+    if (inst !== 'bass' && inst !== 'kick') g.connect(this.musicRoom);
+    src.onended = () => {
+      src.disconnect();
+      g.disconnect();
+      p?.disconnect();
+    };
+    src.start(at);
+    if (dur) src.stop(at + dur + 0.7);
   }
 
   // ---------------------------------------------------------------- the finale + landing
@@ -851,6 +781,9 @@ export class AudioEngine {
 
   /** The instant the Diamond goes: a held breath, a crack, then everything at once. */
   finaleBreak() {
+    this.play('glassBreak', { rate: 0.7, wet: 0.7 });
+    this.play('glassBreak', { rate: 1, delay: 0.12, wet: 0.6 });
+    this.play('slam', { rate: 0.75, wet: 0.6 });
     this.tone(34, 2.4, 'sine', 0.9, { slide: 0.5 });
     this.noise(1.6, { type: 'lowpass', f0: 5200, f1: 80, gain: 0.7, q: 0.5 });
     [1568, 2093, 2637, 3136, 4186, 5274].forEach((f, i) => this.tone(f, 2.2, 'sine', 0.06, { delay: 0.1 + i * 0.09 }));
@@ -861,10 +794,7 @@ export class AudioEngine {
 
   /** The wordmark slamming onto the landing page. */
   stamp() {
-    this.tone(70, 0.4, 'sine', 0.8, { slide: 0.4 });
-    this.noise(0.2, { type: 'lowpass', f0: 1800, f1: 120, gain: 0.55 });
-    this.tone(420, 0.35, 'triangle', 0.12, { slide: 0.85 });
-    this.tone(1250, 0.2, 'sine', 0.05);
+    this.play('slam', { wet: 0.5 });
   }
 
   /** Soft panel open/close tick. */

@@ -21,6 +21,7 @@ export interface SettingsHandlers {
   onChange(v: SettingsValues): void;
   onResume(): void;
   onReset(): void;
+  onTutorial(): void;
 }
 
 export class SettingsMenu {
@@ -43,7 +44,7 @@ export class SettingsMenu {
         <label class="row sw"><span>Reduced motion<small>Less shake, no freeze frames or flashes</small></span><input type="checkbox" id="sMotion" /><i></i></label>
         <label class="row sw"><span>Low quality<small>Lower resolution, no film grain, for slower machines</small></span><input type="checkbox" id="sLow" /><i></i></label>
         <div class="btns"><button class="btn primary" id="sResume">Resume</button><button class="btn ghost" id="sReset">Reset progress</button></div>
-        <p class="hintline">Esc to resume</p>
+        <p class="hintline"><button class="linkbtn" id="sTut">Replay the tutorial</button> · <kbd>P</kbd> or <kbd>Esc</kbd> to resume</p>
       </div>`;
     root.appendChild(el);
     this.el = el;
@@ -67,6 +68,7 @@ export class SettingsMenu {
       e.stopPropagation();
       if (e.target === el) h.onResume();
     });
+    q('#sTut').addEventListener('click', () => h.onTutorial());
     const reset = q('#sReset');
     reset.addEventListener('click', () => {
       if (!this.resetArmed) {

@@ -10,14 +10,16 @@ A browser game about crushing things in a hydraulic press. Hold to press, watch 
 
 | | |
 |---|---|
-| **Hold** Space, the mouse, or the HOLD button | lower the press and crush |
+| **Hold the lever** (mouse or finger) or `Space` | lower the press and crush. On phones a floor lever stands in the foreground; holding anywhere on the scene works too |
 | **Let go** | lift and cool down; damage stays |
 | **Heat** | builds while you crush. At 100 the press locks until it cools to 40. Break something above 75 for +25% |
 | **Upgrades** | 9 of them, each one changes the machine or the room you can see |
 | **Powerups** | gold orbs appear every 25–60 s. Click within 6 s |
 | **The Diamond** | its damage resets the moment you let go or overheat. You need force *and* cooling |
 
-Keys: `Space` press · `1`–`0`, `-`, `=` pick object · `U` upgrades · `M` mute · `Esc` pause and settings.
+Keys: `Space` press · `1`–`0`, `-`, `=` pick object · `U` upgrades · `M` mute · `P` or `Esc` pause and settings.
+
+A short tutorial runs the first time. Replay it from the pause menu.
 
 Progress saves in this browser. Settings include reduced motion and a low-quality mode; the game also drops to low quality by itself if the frame rate stays low.
 
@@ -41,9 +43,9 @@ Vite + TypeScript + Canvas 2D + GSAP + Web Audio. No backend, no assets download
 
 - `src/config.ts` — every tuning number: objects, upgrades, powerups, heat, economy curve, finale timing.
 - `src/game/` — pure game logic with no rendering: the simulation (`sim.ts`), upgrade math (`upgrades.ts`), versioned save (`save.ts`). Covered by `tests/`.
-- `src/r2d/` — the illustrated 2D renderer: the workshop (`room.ts`), the press and every upgrade on it (`machine.ts`), the twelve objects drawn through a deforming warp (`items.ts`), debris that drops through the trapdoor into the bin window (`bits.ts`), break bursts (`fx.ts`), and framing/caching/post (`renderer.ts`).
-- `src/audio/audio.ts` — procedural sound and music.
-- `src/ui/` — HUD, upgrade panel, title screen, pause/finale overlays, dev panel.
+- `src/r2d/` — the illustrated 2D renderer: the workshop (`room.ts`), the press and every upgrade on it (`machine.ts`), the twelve objects drawn through a deforming warp (`items.ts`), how each one splits (`fracture.ts`: a new random crack pattern per object, which is also where the pieces come from), debris and liquid physics (`bits.ts`), what happens when something gives way (`fx.ts`), and framing/caching/post (`renderer.ts`).
+- `src/audio/` — sound: modelled effects and instruments (`synth.ts`, computed in a worker), the score (`music.ts`, three tunes), playback and mixing (`audio.ts`).
+- `src/ui/` — HUD, upgrade panel, first-shift tutorial, title screen, pause/finale overlays, dev panel.
 - `scripts/balance.ts` — a bot that plays the real simulation and checks the pacing targets.
 
 `PROGRESS.md` has the phase-by-phase build log, including what was and wasn't verified.

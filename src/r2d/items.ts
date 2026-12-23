@@ -1,6 +1,7 @@
 // The 12 crushable objects, drawn as flat illustrations through a deforming "warp".
 import type { ObjectKind } from '../config';
 import { C, FONT, rng, smooth, clamp, type Ctx } from './paint';
+import { fracture, type Cell, type Rand } from './fracture';
 
 type Pt = [number, number];
 type Fill = string | { v: [number, string][] } | { h: [number, string][] } | { r: [number, string][] };
@@ -187,44 +188,83 @@ export interface ItemDef {
   crackGlow?: string;
   crackWidth: number;
   cracks: Crack[];
+  /** Pieces it comes apart into (empty for things that crumple instead). */
+  cells: Cell[];
+  /** Outline the cracks stop at. */
+  skin?: Pt[];
+  /** This one's own random numbers, for the effects that go with it. */
+  seed: number;
+  /** Main colour, for particles. */
+  tint: string;
   wobble?: (x: number, y: number, st: WarpState) => Pt;
   draw: (p: Painter, st: WarpState) => void;
 }
 
+type Shape = Omit<ItemDef, 'cells' | 'seed' | 'tint'> & { tint?: string; shatter?: { outline: Pt[]; n: [number, number]; rough?: number } };
+
+const sign = (r: Rand) => (r() < 0.5 ? -1 : 1);
+
 // ------------------------------------------------------------------ the objects
+/** Can flavours: body gradient, band, label. */
+const FLAVOURS: { body: [number, string][]; band: string; name: string; tint: string }[] = [
+  { body: [[0, '#0d4a52'], [0.25, '#1d8a94'], [0.45, '#3fb3ba'], [0.7, '#187680'], [1, '#0a3a41']], band: '#f6c445', name: 'FIZZ', tint: '#1d8a94' },
+  { body: [[0, '#8a3d08'], [0.25, '#e0701f'], [0.45, '#f79a4a'], [0.7, '#c45a12'], [1, '#6f3005']], band: '#fff0cf', name: 'ZEST', tint: '#e0701f' },
+  { body: [[0, '#2f5a1c'], [0.25, '#5c9a35'], [0.45, '#86bf58'], [0.7, '#4a8429'], [1, '#264a16']], band: '#f4efe2', name: 'LIMO', tint: '#5c9a35' },
+  { body: [[0, '#41215f'], [0.25, '#7446a3'], [0.45, '#9a6cc8'], [0.7, '#60378c'], [1, '#351a4e']], band: '#f7a9c4', name: 'GRAPE', tint: '#7446a3' },
+];
+
 const silver: Fill = { h: [[0, '#8b9198'], [0.3, '#e4e8ec'], [0.55, '#b7bdc3'], [1, '#6d737a']] };
 
-function can(): ItemDef {
+function can(r: Rand): Shape {
   const H = 200;
+  const fl = FLAVOURS[Math.floor(r() * FLAVOURS.length)];
+  const side = sign(r);
+  const folds = 3.4 + r() * 3.2, ph = r() * 6.28, ph2 = r() * 6.28;
+  const pinch = 0.25 + r() * 0.5; // height of the main buckle
+  const amp = 13 + r() * 9;
+  const tilt = side * (0.05 + r() * 0.16);
   return {
-    w: 134, h: H, bulge: 0.75, lean: 1, crackColor: 'rgba(60,10,10,0.6)', crackWidth: 1.5, cracks: [],
+    w: 134, h: H, bulge: 0.62, lean: side * (0.5 + r() * 1.6), crackColor: 'rgba(60,10,10,0.6)', crackWidth: 1.5, cracks: [], tint: fl.tint,
     wobble: (x, y, st) => {
-      const f = smooth(st.d, 0.04, 0.85);
+      const f = smooth(st.d, 0.03, 0.8);
       const yn = y / H;
-      return [Math.sign(x) * f * 12 * Math.sin(yn * Math.PI * 5.2 + 0.6) + f * 5 * Math.sin(x * 0.2 + yn * 9), f * 3 * Math.sin(x * 0.15)];
+      // the wall buckles inward on one side, then folds up like an accordion; the lid tips over
+      const buckle = Math.exp(-(((yn - pinch) * 5) ** 2)) * smooth(st.d, 0.02, 0.3) * 30 * (Math.sign(x) === side ? -side : -side * 0.35);
+      const fold = Math.sign(x) * f * amp * Math.sin(yn * Math.PI * folds + ph + (x > 0 ? 0.9 : 0));
+      return [buckle * (1 - 0.5 * f) + fold + f * 4 * Math.sin(x * 0.2 + yn * 9 + ph2), (tilt * x * yn + 3 * Math.sin(x * 0.13 + ph2)) * f * (0.4 + st.s)];
     },
     draw: (p) => {
       const body = rrect(-67, 6, 134, 188, 18);
-      p.poly(body, { h: [[0, '#7a1912'], [0.25, '#d9342a'], [0.45, '#f0584a'], [0.7, '#b8261c'], [1, '#6c140e']] });
+      p.poly(body, { h: fl.body });
       p.clip(body);
       p.poly(rrect(-80, 0, 160, 26, 4), silver);
       p.poly(rrect(-80, 168, 160, 32, 4), silver);
-      // cream swoosh
-      const sw: Pt[] = [];
-      for (let i = 0; i <= 16; i++) sw.push([-80 + i * 10, 80 + Math.sin(i * 0.45) * 16]);
-      for (let i = 16; i >= 0; i--) sw.push([-80 + i * 10, 96 + Math.sin(i * 0.45 + 0.4) * 16]);
-      p.poly(sw, '#f4efe2');
+      const sun: Pt[] = [];
+      for (let i = 0; i <= 16; i++) sun.push([-80 + i * 10, 48 + (i % 2) * 14]);
+      for (let i = 16; i >= 0; i--) sun.push([-80 + i * 10, 78 + (i % 2) * 14]);
+      p.poly(sun, fl.band);
+      // creases catch the light as it folds
+      const f = smooth(p.st.d, 0.05, 0.7);
+      if (f > 0) {
+        for (let k = 0; k < folds + 1; k++) {
+          const y = ((k + 0.5 - ph / 6.28) / folds) * H;
+          if (y < 24 || y > 176) continue;
+          const row = (dy: number): Pt[] => Array.from({ length: 12 }, (_, i) => [-72 + i * 13, y + dy + Math.sin(i * 1.3 + k + ph2) * 5]);
+          p.line(row(0), `rgba(0,0,0,${0.42 * f})`, 4);
+          p.line(row(6), `rgba(255,255,255,${0.4 * f})`, 2);
+        }
+      }
       p.g.restore();
-      p.label('FIZZ', 0, 132, 38, '#fbf6ea');
+      p.label(fl.name, 0, 128, fl.name.length > 4 ? 34 : 40, '#fbf6ea');
       p.poly(ellipse(0, 196, 58, 7), { h: [[0, '#7d838a'], [0.5, '#e9edf0'], [1, '#7d838a']] });
       p.line([[-4, 197], [14, 197]], '#5c6268', 4);
     },
   };
 }
 
-function duck(): ItemDef {
+function duck(r: Rand): Shape {
   return {
-    w: 220, h: 192, bulge: 0.9, lean: 0.6, crackColor: 'rgba(0,0,0,0)', crackWidth: 0, cracks: [],
+    w: 220, h: 192, bulge: 0.62, lean: sign(r) * (0.3 + r() * 0.8), tint: '#ffc61f', crackColor: 'rgba(0,0,0,0)', crackWidth: 0, cracks: [],
     draw: (p, st) => {
       const y1: Fill = { v: [[0, '#ffe066'], [0.6, '#ffc61f'], [1, '#e9a20a']] };
       p.poly(ellipse(-100, 98, 28, 20, 20), '#f0b30d'); // tail
@@ -240,20 +280,21 @@ function duck(): ItemDef {
   };
 }
 
-function melon(): ItemDef {
-  const cr = makeCracks(31, 0, 136, 170, 120, 16);
+function melon(r: Rand): Shape {
+  const shift = r() * 6, tone = r();
   return {
-    w: 368, h: 272, bulge: 0.38, lean: 0, crackColor: '#7a0d14', crackGlow: undefined, crackWidth: 3.5, cracks: cr,
+    w: 368, h: 272, bulge: 0.42, lean: 0, crackColor: '#a3121c', crackGlow: undefined, crackWidth: 4, cracks: [], tint: '#e8343f',
+    shatter: { outline: ellipse(0, 136, 184, 136, 52).slice(0, -1), n: [11, 17], rough: 6 },
     wobble: (_x, y, st) => [Math.sin(st.t * 70 + y * 0.09) * 2.5 * smooth(st.d, 0.82, 1) * st.strain, 0],
     draw: (p) => {
       const shell = ellipse(0, 136, 184, 136, 60);
-      p.poly(shell, { r: [[0, '#7fbf4c'], [0.6, '#4d8f2a'], [1, '#26561a']] });
+      p.poly(shell, { r: tone < 0.5 ? [[0, '#7fbf4c'], [0.6, '#4d8f2a'], [1, '#26561a']] : [[0, '#9ac765'], [0.6, '#5f9c39'], [1, '#2f6120']] });
       p.clip(shell);
       for (let i = -5; i <= 5; i++) {
         const band: Pt[] = [];
         const x0 = i * 36;
-        for (let k = 0; k <= 12; k++) band.push([x0 + Math.sin(k * 0.9 + i) * 7 + (k - 6) * i * 1.6, k * 23]);
-        for (let k = 12; k >= 0; k--) band.push([x0 + 15 + Math.sin(k * 0.9 + i + 1) * 7 + (k - 6) * i * 1.6, k * 23]);
+        for (let k = 0; k <= 12; k++) band.push([x0 + Math.sin(k * 0.9 + i + shift) * 7 + (k - 6) * i * 1.6, k * 23]);
+        for (let k = 12; k >= 0; k--) band.push([x0 + 15 + Math.sin(k * 0.9 + i + 1 + shift) * 7 + (k - 6) * i * 1.6, k * 23]);
         p.poly(band, 'rgba(22,62,18,0.85)');
       }
       p.poly(ellipse(-70, 200, 60, 26, 24), 'rgba(255,255,255,0.13)');
@@ -262,10 +303,15 @@ function melon(): ItemDef {
   };
 }
 
-function clock(): ItemDef {
-  const cr = makeCracks(44, 0, 136, 80, 80, 14);
+function clock(r: Rand): Shape {
+  const cr = makeCracks(1 + Math.floor(r() * 1e6), 0, 136, 80, 80, 12 + Math.floor(r() * 6));
+  const side = sign(r), dent = r() * 6;
   return {
-    w: 224, h: 272, bulge: 0.55, lean: 0.8, crackColor: 'rgba(255,255,255,0.95)', crackWidth: 1.8, cracks: cr,
+    w: 224, h: 272, bulge: 0.5, lean: side * (0.5 + r()), crackColor: 'rgba(255,255,255,0.95)', crackWidth: 1.8, cracks: cr, tint: '#c8362b',
+    wobble: (x, y, st) => {
+      const f = smooth(st.d, 0.2, 0.95);
+      return [f * 9 * Math.sin(y * 0.05 + dent), f * 10 * Math.sin(x * 0.045 + dent)];
+    },
     draw: (p, st) => {
       const jit = (st.strain * 2.5 + 0.6) * Math.sin(st.t * 90);
       for (const s of [-1, 1]) {
@@ -291,9 +337,10 @@ function clock(): ItemDef {
   };
 }
 
-function bowling(): ItemDef {
+function bowling(_r: Rand): Shape {
   return {
-    w: 208, h: 208, bulge: 0.32, lean: 0, crackColor: 'rgba(225,232,255,0.95)', crackWidth: 2, cracks: makeCracks(55, 0, 104, 90, 90, 14),
+    w: 208, h: 208, bulge: 0.32, lean: 0, crackColor: 'rgba(176,184,236,0.9)', crackWidth: 1.7, cracks: [], tint: '#2a2f7a',
+    shatter: { outline: ellipse(0, 104, 104, 104, 44).slice(0, -1), n: [7, 12], rough: 3 },
     draw: (p) => {
       p.poly(ellipse(0, 104, 104, 104, 60), { r: [[0, '#3a3f9a'], [0.5, '#1c1f5c'], [1, '#08091f']] });
       p.clip(ellipse(0, 104, 104, 104, 60));
@@ -305,9 +352,10 @@ function bowling(): ItemDef {
   };
 }
 
-function tv(): ItemDef {
+function tv(r: Rand): Shape {
   return {
-    w: 240, h: 232, bulge: 0.5, lean: 0.9, crackColor: 'rgba(230,240,255,0.95)', crackGlow: 'rgba(120,190,255,0.6)', crackWidth: 1.6, cracks: makeCracks(66, -14, 100, 70, 52, 14),
+    w: 240, h: 232, bulge: 0.42, lean: sign(r) * (0.4 + r()), crackColor: 'rgba(20,12,6,0.9)', crackGlow: 'rgba(120,190,255,0.5)', crackWidth: 2, cracks: [], tint: '#7a5638',
+    shatter: { outline: rrect(-120, 6, 240, 162, 18), n: [7, 11], rough: 4 },
     draw: (p, st) => {
       for (const s of [-1, 1]) p.line([[-10, 168], [-10 + s * (40 + smooth(st.d, 0.3, 1) * 30), 232]], '#c9ced3', 3);
       p.poly(ellipse(-10, 168, 18, 8, 16), '#2a2a2a');
@@ -334,9 +382,11 @@ function tv(): ItemDef {
   };
 }
 
-function piggy(): ItemDef {
+function piggy(_r: Rand): Shape {
   return {
-    w: 268, h: 208, bulge: 0.42, lean: 0, crackColor: 'rgba(70,25,35,0.9)', crackGlow: 'rgba(255,200,90,0.5)', crackWidth: 2.4, cracks: makeCracks(77, 0, 110, 115, 80, 16),
+    w: 268, h: 208, bulge: 0.42, lean: 0, crackColor: 'rgba(70,25,35,0.9)', crackGlow: 'rgba(255,200,90,0.5)', crackWidth: 2.4, cracks: [], tint: '#f2a3b6',
+    skin: ellipse(0, 108, 126, 86, 44).slice(0, -1),
+    shatter: { outline: ellipse(0, 104, 146, 104, 44).slice(0, -1), n: [12, 19], rough: 4 },
     draw: (p) => {
       const pink: Fill = { r: [[0, '#ffd3dd'], [0.6, '#f2a3b6'], [1, '#cc7088']] };
       for (const x of [-70, -30, 40, 80]) p.poly(rrect(x - 14, 0, 28, 46, 7), '#e48ea3');
@@ -354,9 +404,10 @@ function piggy(): ItemDef {
   };
 }
 
-function engine(): ItemDef {
+function engine(r: Rand): Shape {
   return {
-    w: 272, h: 224, bulge: 0.38, lean: 0.7, crackColor: 'rgba(30,18,10,0.95)', crackGlow: 'rgba(255,110,20,0.8)', crackWidth: 2.4, cracks: makeCracks(88, 0, 80, 120, 50, 14),
+    w: 272, h: 224, bulge: 0.34, lean: sign(r) * (0.3 + r() * 0.7), crackColor: 'rgba(30,18,10,0.95)', crackGlow: 'rgba(255,140,60,0.16)', crackWidth: 2.4, cracks: [], tint: '#6b7178',
+    shatter: { outline: rrect(-136, 0, 272, 206, 8), n: [7, 11], rough: 5 },
     wobble: (x, _y, st) => [0, -smooth(st.d, 0.25, 1) * 22 * Math.cos((x / 272) * Math.PI)],
     draw: (p, st) => {
       p.poly(rrect(-112, 0, 224, 32, 6), { v: [[0, '#5a6066'], [1, '#33373b']] }, 'rgba(0,0,0,0.4)');
@@ -378,12 +429,13 @@ function engine(): ItemDef {
   };
 }
 
-function safe(): ItemDef {
+function safe(r: Rand): Shape {
+  const fa = 0.8 + r() * 2.2, fb = 0.8 + r() * 2.2;
   return {
-    w: 216, h: 240, bulge: 0.5, lean: 0, crackColor: 'rgba(10,10,10,0.9)', crackWidth: 1.8, cracks: makeCracks(99, 0, 120, 95, 100, 10),
+    w: 216, h: 240, bulge: 0.4, lean: sign(r) * r() * 0.9, crackColor: 'rgba(10,10,10,0.9)', crackWidth: 1.8, cracks: makeCracks(1 + Math.floor(r() * 1e6), 0, 120, 95, 100, 10), tint: '#4a5751',
     wobble: (x, y, st) => {
       const dd = smooth(st.d, 0.2, 1);
-      return [Math.sign(x) * dd * 10 * Math.sin((y / 240) * Math.PI), 0];
+      return [Math.sign(x) * dd * 13 * Math.sin((y / 240) * Math.PI * (x > 0 ? fa : fb)), dd * 7 * Math.sin(x * 0.04 + fa * 5)];
     },
     draw: (p, st) => {
       p.poly(rrect(-108, 6, 216, 228, 12), { v: [[0, '#4a5751'], [1, '#2a332f']] }, 'rgba(0,0,0,0.5)');
@@ -406,10 +458,15 @@ function safe(): ItemDef {
   };
 }
 
-function gold(): ItemDef {
+function gold(r: Rand): Shape {
+  // soft metal: it slumps and folds, never the same way twice
+  const fa = 0.6 + r() * 2.6, fb = r() * 6.3, k = 14 + r() * 16;
   return {
-    w: 288, h: 144, bulge: 1.5, lean: 0, crackColor: 'rgba(0,0,0,0)', crackWidth: 0, cracks: [],
-    wobble: (x, y, st) => [0, smooth(st.d, 0.4, 1) * (Math.sin(x * 0.12) * 4 + Math.sin(x * 0.05 + 1) * 3) * (y > 40 ? 1 : 0.3)],
+    w: 288, h: 144, bulge: 0.62, lean: sign(r) * (0.2 + r() * 0.9), crackColor: 'rgba(110,70,10,0.8)', crackWidth: 2.5, cracks: makeCracks(1 + Math.floor(r() * 1e6), 0, 72, 100, 50, 6), tint: '#f2c24b',
+    wobble: (x, y, st) => {
+      const f = smooth(st.d, 0.12, 1) * (y / 144);
+      return [Math.sin(y * 0.05 + fb) * k * 0.6 * f, (Math.sin((x / 144) * fa * 2 + fb) * k * 1.7 + Math.sin(x * 0.07 + fb) * k * 0.4) * f];
+    },
     draw: (p) => {
       const bar: Pt[] = [[-144, 0], [144, 0], [116, 144], [-116, 144]];
       const dense: Pt[] = [];
@@ -418,7 +475,8 @@ function gold(): ItemDef {
         for (let k = 0; k < 12; k++) dense.push([a[0] + ((b[0] - a[0]) * k) / 12, a[1] + ((b[1] - a[1]) * k) / 12]);
       }
       p.poly(dense, { v: [[0, '#fff3b8'], [0.3, '#f6cd52'], [0.75, '#c9902a'], [1, '#8a5d17']] }, '#7a5112', 2);
-      p.poly([[-116, 144], [116, 144], [104, 132], [-104, 132]], 'rgba(255,255,230,0.5)');
+      const shine = (y: number, w: number): Pt[] => Array.from({ length: 13 }, (_, i) => [-w + (w * i) / 6, y]);
+      p.poly([...shine(143, 115), ...shine(133, 106).reverse()], 'rgba(255,255,230,0.5)');
       p.poly(rrect(-64, 54, 128, 46, 6), 'rgba(140,95,20,0.35)');
       p.label('999.9', 0, 86, 22, '#7a5112', FONT.mono, 600);
       p.label('FINE GOLD', 0, 66, 12, '#7a5112', FONT.label, 700);
@@ -426,8 +484,7 @@ function gold(): ItemDef {
   };
 }
 
-function meteor(): ItemDef {
-  const r = rng(12);
+function meteor(r: Rand): Shape {
   const outline: Pt[] = [];
   for (let i = 0; i < 48; i++) {
     const a = (i / 48) * Math.PI * 2;
@@ -436,7 +493,8 @@ function meteor(): ItemDef {
   }
   const specks: Pt[] = Array.from({ length: 26 }, () => [(r() - 0.5) * 170, 40 + r() * 150]);
   return {
-    w: 236, h: 224, bulge: 0.3, lean: 0, crackColor: 'rgba(255,170,60,1)', crackGlow: 'rgba(255,90,10,0.9)', crackWidth: 3.2, cracks: makeCracks(13, 0, 110, 100, 92, 20),
+    w: 236, h: 216, bulge: 0.3, lean: 0, crackColor: 'rgba(255,170,60,1)', crackGlow: 'rgba(255,90,10,0.7)', crackWidth: 2.4, cracks: [], tint: '#3a342e',
+    shatter: { outline, n: [10, 16], rough: 5 },
     wobble: (_x, y, st) => [Math.sin(st.t * 90 + y * 0.1) * 3 * smooth(st.d, 0.8, 1) * st.strain, 0],
     draw: (p, st) => {
       p.poly(outline, { r: [[0, '#5a5048'], [0.55, '#2d2824'], [1, '#121010']] });
@@ -446,10 +504,11 @@ function meteor(): ItemDef {
   };
 }
 
-function diamond(): ItemDef {
+function diamond(_r: Rand): Shape {
   const gem: Pt[] = [[0, 0], [108, 118], [80, 160], [-80, 160], [-108, 118]];
   return {
-    w: 216, h: 192, bulge: 0.18, lean: 0, crackColor: 'rgba(240,252,255,0.95)', crackGlow: 'rgba(120,200,255,0.4)', crackWidth: 1.5, cracks: makeCracks(21, 0, 110, 80, 55, 13),
+    w: 216, h: 162, bulge: 0.18, lean: 0, crackColor: 'rgba(240,252,255,0.95)', crackGlow: 'rgba(120,200,255,0.4)', crackWidth: 1.5, cracks: [], tint: '#dff4ff',
+    shatter: { outline: gem, n: [18, 26], rough: 1 },
     draw: (p) => {
       const dense: Pt[] = [];
       for (let i = 0; i < gem.length; i++) {
@@ -465,14 +524,20 @@ function diamond(): ItemDef {
   };
 }
 
-const FACTORY: Record<ObjectKind, () => ItemDef> = { can, duck, melon, clock, bowling, tv, piggy, engine, safe, gold, meteor, diamond };
+const FACTORY: Record<ObjectKind, (r: Rand) => Shape> = { can, duck, melon, clock, bowling, tv, piggy, engine, safe, gold, meteor, diamond };
 
-export function makeItem(kind: ObjectKind): ItemDef {
-  return FACTORY[kind]();
+/** Build a new object. Every seed crumples, cracks and breaks differently. */
+export function makeItem(kind: ObjectKind, seed = 1): ItemDef {
+  const r = rng(seed);
+  for (let i = 0; i < 3; i++) r();
+  const { shatter, ...shape } = FACTORY[kind](r);
+  if (!shatter) return { cells: [], tint: '#ccc', ...shape, seed };
+  const f = fracture(r, shatter.outline, shatter.n[0] + Math.floor(r() * (shatter.n[1] - shatter.n[0] + 1)), shatter.rough ?? 5);
+  return { tint: '#ccc', skin: shatter?.outline, ...shape, cells: f.cells, cracks: f.cracks, seed };
 }
 
 /** Draw an item standing on (x, baseY) at `scale`, deformed by state. */
-export function drawItem(g: Ctx, item: ItemDef, x: number, baseY: number, st: WarpState, painter: Painter, golden = false, scale = 1) {
+export function drawItem(g: Ctx, item: ItemDef, x: number, baseY: number, st: WarpState, painter: Painter, golden = false, scale = 1, cracks = true) {
   g.save();
   g.translate(x, baseY);
   g.scale(scale, scale);
@@ -486,8 +551,15 @@ export function drawItem(g: Ctx, item: ItemDef, x: number, baseY: number, st: Wa
   painter.golden = golden;
   painter.wobble = item.wobble ?? (() => [0, 0]);
   item.draw(painter, st);
-  // cracks spread as damage grows
-  if (item.cracks.length && st.d > 0) {
+  // cracks spread as damage grows, and stop at the object's edge
+  if (cracks && item.cracks.length && st.d > 0) {
+    const skin = item.skin;
+    g.save();
+    if (skin) {
+      g.beginPath();
+      for (const [px, py] of skin) g.lineTo(...painter.pt(px, py));
+      g.clip();
+    }
     for (const c of item.cracks) {
       const f = clamp((st.d - c.th) * 3, 0, 1);
       if (f <= 0) continue;
@@ -501,6 +573,7 @@ export function drawItem(g: Ctx, item: ItemDef, x: number, baseY: number, st: Wa
       }
       painter.line(pts, item.crackColor, item.crackWidth);
     }
+    g.restore();
   }
   g.restore();
 }

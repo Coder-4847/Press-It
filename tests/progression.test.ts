@@ -32,7 +32,7 @@ describe('upgrade costs and effects', () => {
     expect(upgradeCost('force', 0)).toBe(25);
     expect(upgradeCost('speed', 0)).toBe(40);
     expect(unlockCost(1)).toBe(60);
-    expect(unlockCost(2)).toBe(250);
+    expect(unlockCost(2)).toBe(180);
     expect(unlockCost(OBJECTS.length - 1)).toBe(3_000_000);
   });
 
@@ -424,7 +424,7 @@ describe('Prestige', () => {
   it('breaking the Diamond counts it', () => {
     const sim = ready(OBJECTS.length - 1);
     sim.stats.force = 12000;
-    run(sim, 4, true);
+    run(sim, 2, true);
     expect(sim.beaten).toBe(1);
   });
 

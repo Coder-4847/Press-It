@@ -39,7 +39,6 @@ export interface HudHandlers {
   /** Try to buy an object unlock; returns true when bought. */
   onUnlock(index: number): boolean;
   onBuy(id: UpgradeId): boolean;
-  onHold(down: boolean): void;
   onMute(): boolean;
   onVolume(v: number): void;
   onCollect(id: number): void;
@@ -103,8 +102,6 @@ export class Hud {
         <span class="gnote" id="gnote">+25% RISK</span>
       </div>
       <div class="banner" id="banner"><span id="btxt">Overheated</span><span class="sub" id="bsub">Cooling down</span><span class="bar"><i id="bbar"></i></span></div>
-      <div class="hint" id="hint">Hold <kbd>SPACE</kbd> or click and hold to press</div>
-      <button class="hold" id="hold" aria-label="Hold to press">HOLD<small>SPACE</small></button>
       <div class="strip" id="strip"></div>
       <aside class="panel" id="panel" aria-label="Upgrades">
         <header><h2>REQUISITIONS</h2><button class="icon-btn small" id="panelClose" aria-label="Close requisitions">×</button></header><p class="pnote">Everything you buy gets bolted onto the machine.</p>
@@ -113,7 +110,7 @@ export class Hud {
       <div class="toast" id="toast"></div>
       <div id="orbs"></div>
       <div id="floaters"></div>`;
-    for (const id of ['moneyBox', 'money', 'crushed', 'mute', 'vol', 'gauge', 'track', 'fill', 'gval', 'gnote', 'banner', 'btxt', 'bsub', 'bbar', 'hint', 'hold', 'strip', 'floaters', 'panel', 'panelBtn', 'panelClose', 'cards', 'toast', 'orbs', 'pchips']) {
+    for (const id of ['moneyBox', 'money', 'crushed', 'mute', 'vol', 'gauge', 'track', 'fill', 'gval', 'gnote', 'banner', 'btxt', 'bsub', 'bbar', 'strip', 'floaters', 'panel', 'panelBtn', 'panelClose', 'cards', 'toast', 'orbs', 'pchips']) {
       this.el[id] = root.querySelector('#' + id)!;
     }
     this.buildStrip();
@@ -129,23 +126,6 @@ export class Hud {
     this.el.panelClose.addEventListener('click', () => this.setPanel(false));
     for (const id of ['panel', 'panelBtn', 'strip', 'pchips']) this.el[id].addEventListener('pointerdown', (e) => e.stopPropagation());
 
-    const hold = this.el.hold;
-    const down = (e: Event) => {
-      e.preventDefault();
-      e.stopPropagation();
-      (e.target as Element).setPointerCapture?.((e as PointerEvent).pointerId);
-      h.onHold(true);
-    };
-    const up = (e: Event) => {
-      e.stopPropagation();
-      h.onHold(false);
-    };
-    hold.addEventListener('pointerdown', down);
-    hold.addEventListener('pointerup', up);
-    hold.addEventListener('pointercancel', up);
-    hold.addEventListener('lostpointercapture', up);
-    hold.addEventListener('contextmenu', (e) => e.preventDefault());
-
     // open by default only where there is room beside the scene
     this.setPanel(this.roomForPanel(), true);
     window.addEventListener('resize', () => {
@@ -156,16 +136,16 @@ export class Hud {
 
   // ---------------------------------------------------------------- layout helpers
   private isSheet() {
-    return window.matchMedia('(max-width: 820px), (max-aspect-ratio: 1/1), (max-height: 520px)').matches;
+    return window.matchMedia('(max-width: 700px), (max-aspect-ratio: 1/1)').matches;
   }
   private roomForPanel() {
-    return window.innerWidth >= 1100 && !this.isSheet();
+    return window.innerWidth >= 880 && !this.isSheet();
   }
   private sheetPx() {
     return Math.min(window.innerHeight * 0.56, 470);
   }
   private panelPx() {
-    return Math.min(320, Math.max(270, window.innerWidth * 0.24));
+    return Math.min(320, Math.max(262, window.innerWidth * 0.24));
   }
   /** Open the side panel if there's room for it (desktop); closed on phones. */
   autoPanel(instant = false) {
@@ -180,17 +160,14 @@ export class Hud {
     const H = this.root.getBoundingClientRect().height;
     if (!this.isSheet()) {
       const stripTop = this.el.strip.getBoundingClientRect().top - this.root.getBoundingClientRect().top;
-      return { right: w, bottom: Math.max(0, H - stripTop) + 4, top: 58 };
+      return { right: w, bottom: Math.max(0, H - stripTop) + (H < 560 ? -6 : 4), top: H < 560 ? 4 : 58 };
     }
     const stripTop = this.el.strip.getBoundingClientRect().top - this.root.getBoundingClientRect().top;
     const baseBottom = Math.max(0, H - stripTop) + 8;
     // in short landscape the cash plate sits beside the press, not above it
     const wideShort = window.innerWidth / window.innerHeight > 1.3;
     const top = wideShort ? 6 : this.el.moneyBox.getBoundingClientRect().bottom - this.root.getBoundingClientRect().top + 8;
-    // keep the press clear of the HOLD button too (there is spare height on tall screens)
-    const holdTop = this.el.hold.getBoundingClientRect().top - this.root.getBoundingClientRect().top;
-    const holdBottom = holdTop > 0 && window.innerWidth < window.innerHeight ? H - holdTop + 6 : 0;
-    return { right: 0, bottom: Math.max(baseBottom, holdBottom, w), top };
+    return { right: 0, bottom: Math.max(baseBottom, w), top };
   }
   private applyPanelWidth(w: number) {
     const sheet = this.isSheet();
@@ -441,7 +418,6 @@ export class Hud {
     this.el.gval.textContent = String(Math.round(heat));
     this.el.gauge.classList.toggle('locked', locked);
     this.el.gauge.classList.toggle('risky', heat >= riskZone && !locked);
-    this.el.hold.classList.toggle('locked', locked);
   }
 
   showBanner(text: string, sub: string) {
@@ -456,38 +432,19 @@ export class Hud {
     (this.el.bbar as HTMLElement).style.width = Math.max(0, Math.min(1, p)) * 100 + '%';
   }
 
-  setHold(down: boolean) {
-    this.el.hold.classList.toggle('down', down);
-  }
-
-  /** The single onboarding pill: `step` is 1..3, or 0 for no step badge. */
-  showHint(html: string, step = 0) {
-    const h = this.el.hint;
-    h.innerHTML = (step ? `<span class="step num">${step}/3</span>` : '') + html;
-    h.classList.remove('hide');
-  }
-  hideHint() {
-    this.el.hint.classList.add('hide');
-  }
-
-  /** Pulse a card (or the panel button) to point a new player at it. */
-  nudge(target: UpgradeId | 'panel' | null) {
-    for (const c of this.cards.values()) c.el.classList.remove('nudge');
-    this.el.panelBtn.classList.remove('nudge');
-    if (target === 'panel') this.el.panelBtn.classList.add('nudge');
-    else if (target) this.cards.get(target)?.el.classList.add('nudge');
-  }
-
   // ---------------------------------------------------------------- powerup orbs + timer chips
+  /** Screen area of the lever, kept clear of powerups. */
+  avoid: (() => DOMRect) | null = null;
   private reservedRects(): DOMRect[] {
     const out: DOMRect[] = [];
-    for (const id of ['moneyBox', 'pchips', 'strip', 'hold', 'panel', 'gauge', 'hint', 'banner']) {
+    for (const id of ['moneyBox', 'pchips', 'strip', 'panel', 'gauge', 'banner']) {
       const e = this.el[id];
       if (!e) continue;
       if (id === 'panel' && !this.panelOpen) continue;
       const r = e.getBoundingClientRect();
       if (r.width > 0) out.push(r);
     }
+    if (this.avoid) out.push(this.avoid());
     const tr = this.root.querySelector('.topright');
     if (tr) out.push(tr.getBoundingClientRect());
     return out;

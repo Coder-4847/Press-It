@@ -139,6 +139,7 @@ function drawCalendar(g: Ctx) {
 }
 
 function drawCabinet(g: Ctx) {
+  g.save();
   const x = 1040, y = 660, w = 210, h = FLOOR_Y - 660;
   panel(g, x, y, w, h, { base: '#59625c', hi: '#6b746e', lo: '#3f4641', r: 4 });
   for (let i = 0; i < 3; i++) {
@@ -151,7 +152,8 @@ function drawCabinet(g: Ctx) {
     rr(g, x + w / 2 - 34, dy + 44, 68, 9, 4);
     g.fill();
   }
-  // mug + papers on top
+  // mug + papers on top, clear of the lever
+  g.translate(92, 0);
   g.fillStyle = '#e8e2d2';
   g.fillRect(x + 20, y - 10, 90, 10);
   g.fillStyle = '#d8d0bc';
@@ -164,6 +166,7 @@ function drawCabinet(g: Ctx) {
   g.stroke();
   text(g, '#1', x + 42, y - 33, { size: 11, color: C.red, align: 'center', weight: 800 });
   text(g, 'BOSS', x + 42, y - 22, { size: 9, color: C.red, align: 'center', weight: 800 });
+  g.restore();
 }
 
 function drawBoxes(g: Ctx) {

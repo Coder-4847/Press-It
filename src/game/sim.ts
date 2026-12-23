@@ -15,6 +15,8 @@ export type SimEvent =
   | { type: 'impact'; speed: number; objIndex: number }
   | { type: 'stage'; stage: number; objIndex: number }
   | { type: 'break'; objIndex: number; payout: number; risk: boolean; heat: number; golden: boolean; goldRush: boolean; finale: boolean }
+  | { type: 'yield'; k: number; objIndex: number }
+  | { type: 'slam'; objIndex: number }
   | { type: 'reset'; objIndex: number }
   | { type: 'overheat' }
   | { type: 'cooled' }
@@ -49,6 +51,31 @@ export function heightFraction(def: ObjectDef, d: number): number {
   return 1 - (1 - def.minCrush) * c;
 }
 
+/** One sudden give in an object: at damage `at` it drops by `w` of its total compression. */
+export interface Yield {
+  at: number;
+  w: number;
+}
+
+/** Random yield points, new for every object, so no two crushes play out the same. */
+export function makeYields(def: ObjectDef, rng: () => number): Yield[] {
+  const n = (def.mode === 'husk' ? 4 : 3) + Math.floor(rng() * 3);
+  const ys = Array.from({ length: n }, (_, i) => ({ at: 0.05 + (0.88 * (i + 0.15 + rng() * 0.7)) / n, w: 0.4 + rng() }));
+  const sum = ys.reduce((a, y) => a + y.w, 0);
+  for (const y of ys) y.w /= sum;
+  return ys;
+}
+
+const YIELD_RAMP = 0.035;
+/** Height fraction with stick-slip: it holds, then gives all at once. */
+export function yieldedHeight(def: ObjectDef, d: number, ys: Yield[]): number {
+  if (d <= 0) return 1;
+  let step = 0;
+  for (const y of ys) step += y.w * Math.min(1, Math.max(0, (d - y.at) / YIELD_RAMP));
+  const smooth = (1 - heightFraction(def, d)) / (1 - def.minCrush);
+  return 1 - (1 - def.minCrush) * (0.4 * smooth + 0.6 * step);
+}
+
 /** Position of the rolling-in object: eased from -dist to 0 with linearly decaying belt speed. */
 export function rollX(p: number): number {
   const { rollInDist, rollInTime, beltPeak } = CONFIG.flow;
@@ -79,6 +106,14 @@ export class Sim {
   /** How long the current 'away' phase lasts before the next object spawns. */
   awayLen: number = CONFIG.flow.spawnDelay;
   stage = 0;
+  /** This object's own yield points (see makeYields). */
+  yields: Yield[] = [];
+  /** Height it actually has: it only gets shorter when the plate pushes it there. */
+  shown = 1;
+  private yielded = 0;
+  /** The object just gave way and the plate is punching through to `slamFloor`. */
+  slamming = false;
+  private slamFloor = 0;
   levels: Levels = emptyLevels();
   /** Base stats derived from upgrade levels (powerups are layered on top at update time). */
   stats: PressStats = defaultStats();
@@ -94,7 +129,7 @@ export class Sim {
   goldenActive = false;
   private spawnT = 0;
   private nextPowerupId = 1;
-  private powerupsOn: boolean;
+  powerupsOn: boolean;
   private rng: () => number;
 
   // ---- auto press + bin
@@ -162,7 +197,11 @@ export class Sim {
   }
   /** Height of the top of the object right now (contact height for the plate). */
   get objTop(): number {
-    return this.def.height * CONFIG.objectScale * heightFraction(this.def, this.damage);
+    return this.def.height * CONFIG.objectScale * this.heightRatio;
+  }
+  /** Fraction of the original height left. */
+  get heightRatio(): number {
+    return yieldedHeight(this.def, this.damage, this.yields);
   }
   get rollProgress(): number {
     return Math.min(1, this.rollT / CONFIG.flow.rollInTime);
@@ -196,6 +235,9 @@ export class Sim {
     this.phase = 'rollIn';
     this.rollT = 0;
     this.stage = 0;
+    this.yields = makeYields(OBJECTS[index], Math.random);
+    this.yielded = 0;
+    this.shown = 1;
     this.contact = false;
     this.contactTime = 0;
     this.goldenActive = false;
@@ -235,6 +277,7 @@ export class Sim {
     for (const k of Object.keys(this.active) as PowerupId[]) this.active[k] = 0;
     this.pending = [];
     this.selectedIndex = 0;
+    this.slamming = false;
     this.retracting = true;
     this.phase = 'away';
     this.awayT = 0;
@@ -427,15 +470,18 @@ export class Sim {
       if (this.heat >= 72) this.autoOn = false;
       else if (this.heat <= 45) this.autoOn = true;
     }
-    const auto = autoF > 0 && !pressing && this.autoOn;
+    // (hands off the Diamond: a half-hearted auto press would only burn the heat you need for it)
+    const auto = autoF > 0 && !pressing && this.autoOn && !this.def.finale;
     const frac = pressing ? 1 : auto ? autoF : 0;
     this.pressAmount += ((frac > 0 && !this.locked && this.phase === 'ready' ? 1 : 0) - this.pressAmount) * (1 - Math.exp(-14 * dt));
 
     // ---- plate
     const canPress = frac > 0 && !this.locked && !this.retracting && this.phase === 'ready';
     const speedMult = this.active.nitro > 0 ? POWERUP_RULES.nitroSpeed : 1;
-    const target = canPress ? -P.lowerSpeed * this.stats.lowerSpeed * speedMult : P.raiseSpeed * this.stats.raiseSpeed * speedMult;
-    this.plateVel += (target - this.plateVel) * (1 - Math.exp(-P.velSmooth * dt));
+    // the object just dropped out from under a loaded plate: it lurches after it
+    const lurch = this.contact && canPress && this.plateY > this.objTop + P.contactEps;
+    const target = this.slamming || lurch ? -Math.max(P.slamSpeed, P.lowerSpeed * this.stats.lowerSpeed) : canPress ? -P.lowerSpeed * this.stats.lowerSpeed * speedMult : P.raiseSpeed * this.stats.raiseSpeed * speedMult;
+    this.plateVel += (target - this.plateVel) * (1 - Math.exp(-P.velSmooth * (this.slamming || lurch ? 3 : 1) * dt));
     const prevY = this.plateY;
     this.plateY += this.plateVel * dt;
     if (this.plateY > P.plateUpY) {
@@ -443,7 +489,7 @@ export class Sim {
       if (this.plateVel > 0) this.plateVel = 0;
     }
     const hasObj = this.phase === 'ready';
-    const floor = hasObj ? this.objTop : 0;
+    const floor = hasObj ? this.objTop : this.slamming ? this.slamFloor : 0;
     // Arrival: emit one impact per landing, however the step happened to fall relative to the
     // contact tolerance window.
     if (hasObj && this.plateY <= floor + P.contactEps) {
@@ -452,19 +498,26 @@ export class Sim {
         this.events.push({ type: 'impact', speed, objIndex: this.objIndex });
       }
       this.touching = true;
-    } else if (!hasObj || this.plateY > floor + 0.1) {
+    } else if (!hasObj || (this.plateVel > 0 && this.plateY > floor + 0.1)) {
+      // (only a plate on its way up has let go; one chasing a sudden give hasn't)
       this.touching = false;
     }
     if (this.plateY <= floor) {
       const speed = -this.plateVel;
       this.plateY = floor;
       if (this.plateVel < 0) this.plateVel = 0;
-      if (!hasObj && speed > P.impactMinSpeed) this.events.push({ type: 'bottom', speed });
+      if (this.slamming) {
+        this.slamming = false;
+        this.retracting = true;
+        this.events.push({ type: 'slam', objIndex: this.objIndex });
+      } else if (!hasObj && speed > P.impactMinSpeed) this.events.push({ type: 'bottom', speed });
     }
     if (this.retracting && this.plateY >= P.retractTo) this.retracting = false;
+    if (hasObj) this.shown = Math.min(this.shown, Math.max(this.heightRatio, this.plateY / (this.def.height * CONFIG.objectScale)));
 
     // ---- contact, damage, heat
-    const hold = this.contact ? P.contactEps * 4 : P.contactEps;
+    // a loaded plate stays on the object through a sudden give
+    const hold = this.contact ? 0.3 : P.contactEps;
     this.contact = canPress && hasObj && this.plateY <= this.objTop + hold;
     if (this.contact) {
       this.contactTime += dt;
@@ -480,10 +533,18 @@ export class Sim {
     if (hasObj && this.def.finale && !this.contact && this.toughnessLeft < this.def.toughness) {
       this.toughnessLeft = this.def.toughness;
       this.stage = 0;
+      this.yielded = 0;
+      this.shown = 1;
       this.events.push({ type: 'reset', objIndex: this.objIndex });
     }
 
-    // ---- stages & break
+    // ---- yields, stages & break
+    if (hasObj) {
+      while (this.yielded < this.yields.length && this.damage >= this.yields[this.yielded].at) {
+        this.events.push({ type: 'yield', k: this.yields[this.yielded].w * this.yields.length, objIndex: this.objIndex });
+        this.yielded++;
+      }
+    }
     if (hasObj && this.toughnessLeft > 0) {
       const stage = Math.min(3, Math.floor(this.damage * 4));
       if (stage > this.stage) {
@@ -538,7 +599,10 @@ export class Sim {
     this.phase = 'away';
     this.awayT = 0;
     this.awayLen = CONFIG.flow.spawnDelay;
-    this.retracting = true;
+    // a crumpled husk holds the plate up where it is; anything that shatters lets it through
+    this.slamFloor = def.mode === 'husk' ? def.height * CONFIG.objectScale * def.minCrush : 0.05;
+    this.slamming = true;
+    this.retracting = false;
     this.contact = false;
     this.contactTime = 0;
     this.stage = 0;
