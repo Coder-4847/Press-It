@@ -4,7 +4,7 @@
 
 A browser game about crushing things in a hydraulic press. Hold to press, watch the heat, spend what you earn on a bigger, faster, colder machine, unlock tougher objects, and finally break **The Diamond**.
 
-![Press It title screen](public/og.jpg)
+![Press It](public/og.jpg)
 
 ## How to play
 
@@ -36,9 +36,7 @@ npm run build      # static build in dist/
 
 Pushing to the default branch deploys to GitHub Pages via `.github/workflows/deploy.yml` (tests and build must pass first).
 
-`npm run build:crazygames` makes the CrazyGames version in `dist-crazygames/`: the same game plus their SDK, straight into play with no title screen. Store art, listing text and a ready zip are in `crazygames/`.
-
-URL flags for testing: `?dev=1` (skip the title, dev panel on the backquote key, `window.__press` hooks), `?play=1` (skip the title), `?fresh=1` (ignore and never write the save), `?q=low` (low quality).
+URL flags for testing: `?dev=1` (dev panel on the backquote key, `window.__press` hooks), `?fresh=1` (ignore and never write the save), `?q=low` (low quality).
 
 ## How it's built
 
@@ -47,10 +45,10 @@ Vite + TypeScript + Canvas 2D + GSAP + Web Audio. No backend, no assets download
 - `src/config.ts` — every tuning number: objects, upgrades, powerups, heat, economy curve, finale timing.
 - `src/game/` — pure game logic with no rendering: the simulation (`sim.ts`), upgrade math (`upgrades.ts`), versioned save (`save.ts`), work orders (`orders.ts`). Covered by `tests/`.
 - `src/r2d/soft.ts` — how each object squashes: a grid of springs that bends, buckles or springs back depending on the material.
-- `src/platform.ts` — the CrazyGames SDK wrapper; does nothing in the normal build.
+- `src/guard.ts` — shows a message if the game breaks or stops, and starts in safe mode (simple graphics, no sound) after a freeze. `?safe=1` forces it.
 - `src/r2d/` — the illustrated 2D renderer: the workshop (`room.ts`), the press and every upgrade on it (`machine.ts`), the twelve objects drawn through a deforming warp (`items.ts`), how each one splits (`fracture.ts`: a new random crack pattern per object, which is also where the pieces come from), debris and liquid physics (`bits.ts`), what happens when something gives way (`fx.ts`), and framing/caching/post (`renderer.ts`).
 - `src/audio/` — sound: modelled effects and instruments (`synth.ts`, computed in a worker), the score (`music.ts`, three tunes), playback and mixing (`audio.ts`).
-- `src/ui/` — HUD, upgrade panel, first-shift tutorial, title screen, pause/finale overlays, dev panel.
+- `src/ui/` — HUD, upgrade panel, first-shift tutorial, pause/finale overlays, dev panel.
 - `scripts/balance.ts` — a bot that plays the real simulation and checks the pacing targets.
 
 `PROGRESS.md` has the phase-by-phase build log, including what was and wasn't verified.

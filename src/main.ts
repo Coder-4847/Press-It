@@ -8,7 +8,7 @@ import '@fontsource/caveat/700.css';
 import './style.css';
 import { gsap } from 'gsap';
 import { App } from './app';
-import { ON_CRAZYGAMES, platform } from './platform';
+import { Guard } from './guard';
 import { mountDevPanel } from './ui/devPanel';
 
 const params = new URLSearchParams(location.search);
@@ -26,8 +26,6 @@ function canvasOk() {
 if (!canvasOk()) {
   document.body.innerHTML = '<p style="color:#efe6cf;font:600 20px sans-serif;padding:40px;text-align:center">Press It needs a browser with canvas support.</p>';
 } else {
-  // the site's cloud save has to be ready before the game reads it
-  await platform.init();
   const dev = params.get('dev') === '1';
   // GSAP slows animations down when frames take >500 ms, which looks like a hang: stay on the wall clock
   gsap.ticker.lagSmoothing(0);
@@ -37,8 +35,7 @@ if (!canvasOk()) {
     startObject: params.has('obj') && dev ? Math.max(0, parseInt(params.get('obj') ?? '0', 10) || 0) : null,
     fresh: params.get('fresh') === '1',
     prewarm: !dev || params.get('prewarm') === '1',
-    // (CrazyGames wants new players dropped straight into the game)
-    landing: params.get('landing') === '1' || (!dev && !ON_CRAZYGAMES && params.get('play') !== '1'),
+    guard: new Guard(document.getElementById('app') as HTMLElement, params.get('safe') === '1'),
     autoQuality: !dev && params.get('hooks') !== '1',
   });
   app.start();

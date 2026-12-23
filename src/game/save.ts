@@ -112,69 +112,30 @@ export function parseSave(text: string | null): SaveData {
 
 let memory: string | null = null;
 
-/** Anything with the localStorage calls we need. */
-export interface SaveStore {
-  getItem(key: string): string | null | undefined;
-  setItem(key: string, value: string): unknown;
-  removeItem(key: string): unknown;
-}
-/** The site's cloud save, when there is one. */
-let cloud: SaveStore | null = null;
-
-/** Keep the save in the site's own storage from now on. Call before the first loadSave(). */
-export function useStore(s: SaveStore | null) {
-  cloud = s;
-}
-
-const read = (s: () => SaveStore): string | null => {
-  try {
-    return s().getItem(SAVE_KEY) ?? null;
-  } catch {
-    return null;
-  }
-};
-const local = () => localStorage as SaveStore;
-
 export function loadSave(): SaveData {
-  const kept = parseSave(read(local) ?? memory);
-  const c = cloud;
-  if (!c) return kept;
-  // with a cloud save, a local one only exists if an earlier visit couldn't reach the cloud
-  const far = parseSave(read(() => c));
-  if (kept.savedAt <= far.savedAt) return far;
-  if (put(() => c, JSON.stringify(kept))) drop(local);
-  return kept;
-}
-
-function put(s: () => SaveStore, text: string): boolean {
   try {
-    const p = s().setItem(SAVE_KEY, text);
-    if (p instanceof Promise) p.catch(() => {});
-    return true;
+    return parseSave(localStorage.getItem(SAVE_KEY));
   } catch {
-    return false;
-  }
-}
-
-function drop(s: () => SaveStore) {
-  try {
-    const p = s().removeItem(SAVE_KEY);
-    if (p instanceof Promise) p.catch(() => {});
-  } catch {
-    /* storage unavailable */
+    return parseSave(memory);
   }
 }
 
 export function writeSave(data: SaveData): boolean {
   const text = JSON.stringify({ ...data, savedAt: Date.now() });
   memory = text;
-  const c = cloud;
-  return (c !== null && put(() => c, text)) || put(local, text);
+  try {
+    localStorage.setItem(SAVE_KEY, text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function clearSave() {
   memory = null;
-  const c = cloud;
-  if (c) drop(() => c);
-  drop(local);
+  try {
+    localStorage.removeItem(SAVE_KEY);
+  } catch {
+    /* storage unavailable */
+  }
 }

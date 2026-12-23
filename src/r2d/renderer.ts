@@ -35,7 +35,6 @@ export interface FrameState {
   crates: Crate[];
   tag: { name: string; price: string; golden: boolean } | null;
   tension: number;
-  landing: number;
   dim: number;
   flash: number;
   flashColor: [number, number, number];
@@ -60,9 +59,6 @@ export class Renderer2D {
   private wiped = false;
   private lostAt = 0;
   private swaps = 0;
-  private probe: Ctx | null = null;
-  private probeAt = 0;
-  private black = 0;
   readonly bits = new Bits(GEO);
   dpr = 1;
   w = 1;
@@ -72,7 +68,6 @@ export class Renderer2D {
   private insets = { right: 0, bottom: 0, top: 0 };
   private view: View = { k: 1, ox: 0, oy: 0 };
   private play: View = { k: 1, ox: 0, oy: 0 };
-  private hero: View = { k: 1, ox: 0, oy: 0 };
   private cache: { c: HTMLCanvasElement; x0: number; y0: number; w: number; h: number; key: string } | null = null;
   private grain = grainTile(256);
   private grainPat: CanvasPattern | null = null;
@@ -117,28 +112,6 @@ export class Renderer2D {
     this.freshScreen();
     this.bits.remake();
     this.wiped = true;
-  }
-
-  /** Look at what was really drawn: a canvas can go black without the browser saying so. */
-  private checkPicture() {
-    const now = performance.now();
-    if (now < this.probeAt) return;
-    this.probeAt = now + 1500;
-    if (!this.probe) {
-      const c = document.createElement('canvas');
-      c.width = 16;
-      c.height = 9;
-      this.probe = c.getContext('2d', { willReadFrequently: true });
-    }
-    const p = this.probe;
-    if (!p) return;
-    p.clearRect(0, 0, 16, 9);
-    p.drawImage(this.screen, 0, 0, 16, 9);
-    const d = p.getImageData(0, 0, 16, 9).data;
-    this.black = d.some((v, i) => i % 4 !== 3 && v > 3) ? 0 : this.black + 1;
-    if (this.black < 2) return;
-    this.black = 0;
-    this.startOver(true);
   }
 
   /** Recover from lost graphics memory. False while there's nothing to draw on. */
@@ -212,15 +185,6 @@ export class Renderer2D {
     const k = Math.min(aw / fw, ah / fh);
     const cx = (f.x0 + f.x1) / 2, cy = (f.y0 + f.y1) / 2;
     this.play = { k, ox: aw / 2 - cx * k, oy: top + ah / 2 - cy * k };
-    // title screen: press to the right of the wordmark (landscape) or below it (portrait)
-    const fullPortrait = this.w / this.h < 0.95;
-    if (fullPortrait) {
-      const hk = Math.min(this.w / (FOCUS_PORTRAIT.x1 - FOCUS_PORTRAIT.x0), (this.h * 0.62) / 1000) * 1.02;
-      this.hero = { k: hk, ox: this.w / 2 - CX * hk, oy: this.h - 1000 * hk + 10 };
-    } else {
-      const hk = Math.min((this.w * 0.62) / 1100, this.h / 1010);
-      this.hero = { k: hk, ox: this.w * 0.64 - CX * hk, oy: this.h / 2 - 500 * hk };
-    }
     this.cache = null;
   }
 
@@ -264,11 +228,11 @@ export class Renderer2D {
   private buildCache(levels: Levels, prestige: number, room: RoomState) {
     const v = this.play;
     const margin = 260;
-    const x0 = Math.floor(Math.min(-v.ox / v.k, -this.hero.ox / this.hero.k) - margin);
-    const x1 = Math.ceil(Math.max((this.w - v.ox) / v.k, (this.w - this.hero.ox) / this.hero.k) + margin);
-    const y0 = Math.floor(Math.min(-v.oy / v.k, -this.hero.oy / this.hero.k) - 120);
-    const y1 = Math.ceil(Math.max((this.h - v.oy) / v.k, (this.h - this.hero.oy) / this.hero.k) + 120);
-    let res = Math.max(v.k, this.hero.k) * this.dpr;
+    const x0 = Math.floor(-v.ox / v.k - margin);
+    const x1 = Math.ceil((this.w - v.ox) / v.k + margin);
+    const y0 = Math.floor(-v.oy / v.k - 120);
+    const y1 = Math.ceil((this.h - v.oy) / v.k + 120);
+    let res = v.k * this.dpr;
     const maxPx = this.low ? 3000 : 6000;
     res = Math.min(res, maxPx / (x1 - x0), maxPx / (y1 - y0));
     const c = makeCanvas((x1 - x0) * res, (y1 - y0) * res);
@@ -312,12 +276,8 @@ export class Renderer2D {
       this.buildCache(L, f.machine.prestige, f.room);
       this.cache!.key = key;
     }
-    // camera: blend play ↔ title, push in with finale tension
-    const b = f.landing;
-    const ease = b * b * (3 - 2 * b);
-    let k = lerp(this.play.k, this.hero.k, ease);
-    let ox = lerp(this.play.ox, this.hero.ox, ease);
-    let oy = lerp(this.play.oy, this.hero.oy, ease);
+    // camera: push in with finale tension
+    let { k, ox, oy } = this.play;
     if (f.tension > 0) {
       const z = 1 + 0.3 * f.tension * (this.motion < 1 ? 0.35 : 1);
       const ax = CX, ay = BED_Y - 140;
@@ -416,7 +376,6 @@ export class Renderer2D {
       g.fillRect(0, 0, this.w, this.h);
       g.globalCompositeOperation = 'source-over';
     }
-    this.checkPicture();
   }
 
   private drawView(g: Ctx, v: ItemView, time: number) {

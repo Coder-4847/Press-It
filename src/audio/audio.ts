@@ -190,7 +190,10 @@ export class AudioEngine {
   }
 
   /** Create / resume the context. Must be called from a user gesture. */
+  /** safe mode: stay silent */
+  off = false;
   unlock() {
+    if (this.off) return;
     if (!this.ctx) {
       const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AC) return;
@@ -770,7 +773,7 @@ export class AudioEngine {
     if (dur) src.stop(at + dur + 0.7);
   }
 
-  // ---------------------------------------------------------------- the finale + landing
+  // ---------------------------------------------------------------- the finale
   /** One heartbeat (lub-dub). intensity 0..1. */
   heartbeat(intensity: number) {
     const i = 0.25 + 0.75 * Math.min(1, intensity);
@@ -792,7 +795,7 @@ export class AudioEngine {
     [220, 277, 330, 440].forEach((f) => this.tone(f, 4, 'triangle', 0.05, { attack: 0.8, delay: 0.4 }));
   }
 
-  /** The wordmark slamming onto the landing page. */
+  /** A stamp coming down: a finished work order. */
   stamp() {
     this.play('slam', { wet: 0.5 });
   }

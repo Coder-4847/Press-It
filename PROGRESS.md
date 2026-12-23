@@ -253,3 +253,12 @@ Feedback from the owner: crushing doesn't look realistic or normal.
 The black screen was reported again in the CrazyGames preview, so the game now also checks the drawn picture itself every 1.5 s and starts a new canvas if it's black, and uses a fresh canvas after 15 s or more in a background tab. **Not confirmed** on the owner's computer.
 
 **Real cause of the black screen and the dead Continue button.** The room echo was built at 44.1 kHz, but browsers require it to match the device's own rate, often 48 kHz. Sound setup threw on the first press, which left the title screen stuck and stopped every later frame before it drew. The graphics-memory explanation above was wrong; those recoveries stay in as extra protection. The echo is now converted to the device rate, a sound failure can no longer reach the game, and drawing continues if a step fails. Reproduced at 48 kHz before the fix; checked after it from 8 to 384 kHz.
+
+## Simplified: no title page, no CrazyGames
+
+The owner isn't publishing to CrazyGames and the title page kept freezing for them.
+
+- The page opens straight into the game. Title page, CrazyGames SDK, build, store art and cloud saves removed (still in git history).
+- If a frame fails or drawing stops, the game says so on screen with the error. If a visit ends in a freeze, the next one starts in safe mode: CPU drawing, low quality, no sound.
+- The pause menu shows the version, to tell a cached copy from the current one.
+- **Not confirmed:** the freeze was never reproduced after the 48 kHz fix. It may have been a cached old copy.

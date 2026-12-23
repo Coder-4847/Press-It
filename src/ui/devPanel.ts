@@ -23,7 +23,7 @@ export function mountDevPanel(app: App, root: HTMLElement) {
       <h4>Heat / time</h4>
       <div class="drow"><button data-a="cool">Heat 0</button><button data-a="hot">Heat 95</button><button data-a="slow">Slow ×0.25</button><button data-a="normal">Normal</button></div>
       <h4>Run</h4>
-      <div class="drow"><button data-a="skipLanding">Skip title</button><button data-a="finale">Instant finale</button><button data-a="reset">Wipe save</button></div>
+      <div class="drow"><button data-a="finale">Instant finale</button><button data-a="reset">Wipe save</button></div>
       <p class="devfps" id="devFps"></p>
     </div>`;
   root.appendChild(el);
@@ -73,9 +73,6 @@ export function mountDevPanel(app: App, root: HTMLElement) {
         break;
       case 'normal':
         app.devTimeScale = 1;
-        break;
-      case 'skipLanding':
-        app.skipLanding();
         break;
       case 'finale':
         app.devFinale();

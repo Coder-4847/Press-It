@@ -1,8 +1,8 @@
-import { platform } from './platform';
 import { gsap } from 'gsap';
 import { CONFIG, FINALE, FINISHES, OBJECTS, POWERUPS, UPGRADES, ECON, type ObjectDef } from './config';
 import { Sim, type SimEvent } from './game/sim';
 import { clearSave, loadSave, writeSave, type SaveData } from './game/save';
+import { canvasLoss } from './r2d/paint';
 import { Renderer2D, type ItemView } from './r2d/renderer';
 import { BED_Y, CX, GAUGE, GEO, U, type MachineState } from './r2d/machine';
 import { breakItem, cashBurst, Crate, crunch, dust, goldenBurst, leak, materialOf, steam } from './r2d/fx';
@@ -10,14 +10,14 @@ import { makeItem, type ItemDef } from './r2d/items';
 import { Tutorial, type Spot, type TutorialHost } from './ui/tutorial';
 import { AudioEngine, neverThrows } from './audio/audio';
 import { Hud, shortMoney } from './ui/hud';
-import { Landing } from './ui/landing';
+import type { Guard } from './guard';
 import { FinaleScreen, SettingsMenu, type SettingsValues } from './ui/overlays';
 
 const STEP = 1 / 60;
 const KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, Digit6: 5, Digit7: 6, Digit8: 7, Digit9: 8, Digit0: 9, Minus: 10, Equal: 11 };
 const DIAMOND = OBJECTS.length - 1;
 /** What the title screen crushes, in order. */
-const DEMO_ORDER = [2, 0, 1, 3, 4, 5, 6, 8, 9, 10];
+
 /** Bit in the saved `hints`: the first-shift tutorial has been finished or skipped. */
 const TUTORIAL_DONE = 8;
 const R = Math.random;
@@ -47,7 +47,7 @@ export interface AppOpts {
   /** Unused by the 2D renderer (kept so URLs and tests keep working). */
   prewarm: boolean;
   /** Show the title screen first. */
-  landing: boolean;
+  guard: Guard;
   /** Drop to low quality automatically if the frame rate stays low. */
   autoQuality: boolean;
 }
@@ -55,17 +55,14 @@ export interface AppOpts {
 type FinaleState = 'idle' | 'freeze' | 'slow' | 'stats';
 
 export class App {
-  /** The simulation the renderer is currently showing: `demo` on the title screen, else `real`. */
+  /** The simulation on screen. */
   sim: Sim;
   readonly real: Sim;
-  private demo: Sim;
   r: Renderer2D;
   audio = neverThrows(new AudioEngine());
   hud: Hud;
 
   private appRoot: HTMLElement;
-  private landing: Landing | null = null;
-  private landingBlend = 0;
   private settingsMenu: SettingsMenu;
   private finaleScreen: FinaleScreen;
   settings: SettingsValues;
@@ -73,8 +70,6 @@ export class App {
   private tutorial!: Tutorial;
   paused = false;
   private noSave = false;
-  /** the site's own mute switch, on top of the player's */
-  private siteMuted = false;
 
   /** The object on the press right now (null while the belt is empty). */
   private view: { def: ObjectDef; inst: ItemDef; golden: boolean } | null = null;
@@ -101,8 +96,6 @@ export class App {
   private fpsT = 0;
   private shopT = 0;
   private saveT = 0;
-  private hiddenAt = 0;
-  private demoIdx = 0;
   fps = 60;
 
   // machine animation state
@@ -133,10 +126,7 @@ export class App {
       this.real.select(opts.startObject);
       this.real.selectedIndex = opts.startObject;
     }
-    this.demo = new Sim(DEMO_ORDER[0], { powerups: false });
-    this.demo.unlocked.fill(true);
-    this.demo.noHeatT = 1e9;
-    this.sim = opts.landing ? this.demo : this.real;
+    this.sim = this.real;
 
     const osReduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.settings = {
@@ -172,11 +162,6 @@ export class App {
       onPanelWidth: (right, bottom, top) => this.r.setInsets(right, bottom, top),
       onPause: () => this.setPaused(true),
     });
-    platform.onMute = (m) => {
-      this.siteMuted = m;
-      this.applySettings();
-    };
-    platform.syncMute();
     this.settingsMenu = new SettingsMenu(this.appRoot, this.settings, {
       onChange: (v) => this.updateSettings(v, true),
       onResume: () => this.setPaused(false),
@@ -187,7 +172,7 @@ export class App {
       },
     });
     this.finaleScreen = new FinaleScreen(this.appRoot, {
-      onPrestige: () => void this.doPrestige(),
+      onPrestige: () => this.doPrestige(),
       onContinue: () => this.continueAfterFinale(),
     });
 
@@ -199,7 +184,6 @@ export class App {
     this.applySettings();
     // powerups that were running when the page was closed carry on
     for (const p of POWERUPS) if (p.duration > 0 && this.real.active[p.id] > 0) this.hud.startChip(p.id, p.duration * this.real.stats.magnetDuration);
-    if (opts.landing) this.hud.setPanel(false, true);
     this.hud.setMoney(this.real.money, 0, true);
     this.hud.setVolume(this.settings.volume);
     this.hud.setMuted(this.settings.muted);
@@ -209,8 +193,14 @@ export class App {
 
     this.bindInput();
     this.handleEvents(this.sim.update(0, false));
-    if (opts.landing) this.mountLanding(save);
-    else this.enterPlayInstant();
+    this.beginTutorial(0.8);
+    if (!this.tutorial.active) gsap.delayedCall(0.6, () => this.hud.autoPanel());
+    if (opts.guard.safe) {
+      canvasLoss.software = true;
+      this.audio.off = true;
+      this.r.low = true;
+      this.r.freshScreen();
+    }
     const onResize = () => {
       this.r.resize();
       this.hud.relayout();
@@ -219,15 +209,12 @@ export class App {
     new ResizeObserver(onResize).observe(canvas);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
-        this.hiddenAt = performance.now();
         this.pressSources.clear();
         this.pressing = false;
         this.audio.suspend();
         this.save();
       } else {
         this.last = performance.now();
-        if (performance.now() - this.hiddenAt > 15000) this.r.freshScreen();
-        else this.r.invalidate();
         if (!this.paused) this.audio.resume();
       }
     });
@@ -262,7 +249,7 @@ export class App {
   private applySettings(qualityChanged = false) {
     const s = this.settings;
     this.audio.setVolume(s.volume);
-    this.audio.setMuted(s.muted || this.siteMuted);
+    this.audio.setMuted(s.muted);
     this.audio.setMusicLevel(s.music);
     this.r.motion = s.reducedMotion ? 0.2 : 1;
     document.body.classList.toggle('reduced-motion', s.reducedMotion);
@@ -274,10 +261,9 @@ export class App {
   }
 
   setPaused(p: boolean) {
-    if (p === this.paused || this.landing) return;
+    if (p === this.paused) return;
     if (p && (this.fin.state === 'freeze' || this.fin.state === 'slow' || this.fin.state === 'stats')) return;
     this.paused = p;
-    platform.play(!p);
     this.pressSources.clear();
     this.pressing = false;
     if (p) {
@@ -298,73 +284,9 @@ export class App {
     location.reload();
   }
 
-  // ---------------------------------------------------------------- landing ↔ play
-  private mountLanding(save: SaveData | undefined) {
-    document.body.classList.add('landing');
-    this.landingBlend = 1;
-    const progress = save && save.crushed > 0 ? `$${save.earned.toLocaleString('en-US')} earned · ${save.crushed.toLocaleString('en-US')} crushed` : null;
-    this.landing = new Landing(this.appRoot, {
-      onPlay: () => void this.startGame(),
-      onStamp: () => {
-        this.r.shake(0.45);
-        this.audio.stamp();
-      },
-      reducedMotion: this.reduced,
-      progress,
-      prestige: this.real.prestige,
-    });
-  }
-
-  /** Straight into the game (dev, tests, `?play=1`). */
-  private enterPlayInstant() {
-    document.body.classList.remove('landing');
-    this.landingBlend = 0;
-    this.beginTutorial(0.8);
-  }
-
-  /** Play pressed: unlock audio, swap to the real game and glide the view into place. */
-  async startGame() {
-    const landing = this.landing;
-    if (!landing) return;
-    this.landing = null;
-    this.audio.unlock();
-    this.audio.startMusic();
-    this.audio.click();
-    this.r.bits.reset();
-    this.switchTo(this.real);
-    document.body.classList.remove('landing');
-    document.body.classList.add('entering');
-    const dur = this.reduced ? 0.01 : 1.6;
-    const st = { b: this.landingBlend };
-    gsap.to(st, {
-      b: 0, duration: dur, ease: 'power3.inOut',
-      onUpdate: () => {
-        this.landingBlend = st.b;
-      },
-      onComplete: () => document.body.classList.remove('entering'),
-    });
-    this.beginTutorial(dur + 0.3);
-    if (!this.tutorial.active) gsap.delayedCall(dur * 0.6, () => this.hud.autoPanel());
-    await landing.hide();
-    landing.destroy();
-  }
-
-  skipLanding() {
-    if (this.landing) void this.startGame();
-  }
-
-  /** Point the renderer at a different sim. */
-  private switchTo(sim: Sim) {
-    this.view = null;
-    this.sim = sim;
-    this.handleEvents(sim.resend());
-    this.refreshShop();
-    this.hud.setMoney(this.real.money, 0, true);
-  }
-
   // ---------------------------------------------------------------- input
   private setPress(src: string, down: boolean) {
-    if (this.landing || this.paused) {
+    if (this.paused) {
       if (!down) this.pressSources.delete(src);
       return;
     }
@@ -390,14 +312,6 @@ export class App {
     c.addEventListener('lostpointercapture', up);
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', (e) => {
-      const typing = (e.target as HTMLElement)?.tagName === 'INPUT';
-      if (this.landing) {
-        if ((e.code === 'Enter' || e.code === 'Space') && !typing && (document.querySelector('#playBtn') as HTMLButtonElement | null)?.disabled === false) {
-          e.preventDefault();
-          void this.startGame();
-        }
-        return;
-      }
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (!e.repeat) this.setPaused(!this.paused);
         return;
@@ -431,7 +345,6 @@ export class App {
   }
 
   select(i: number) {
-    if (this.landing) return;
     this.audio.unlock();
     if (this.sim.select(i)) {
       this.audio.click();
@@ -485,16 +398,19 @@ export class App {
     }
   }
 
-  private advanceFailed = false;
   frame(real: number) {
     try {
       if (!this.paused) this.advance(real);
     } catch (e) {
       // one bad step must not cost the picture
-      if (!this.advanceFailed) console.error(e);
-      this.advanceFailed = true;
+      this.opts.guard.report(e);
     }
-    this.render();
+    try {
+      this.render();
+    } catch (e) {
+      this.opts.guard.report(e);
+    }
+    this.opts.guard.beat();
   }
 
   /** Advance the world by `real` seconds (honours hit-stop and the finale's slow motion). */
@@ -522,11 +438,10 @@ export class App {
   private step(dt: number) {
     this.time += dt;
     const sim = this.sim;
-    const demo = sim === this.demo;
     const frozen = this.fin.state === 'stats';
     const bits = this.r.bits;
     const pb = BED_Y - sim.plateY * U;
-    if (!frozen) this.handleEvents(sim.update(dt, demo ? true : this.pressing));
+    if (!frozen) this.handleEvents(sim.update(dt, this.pressing));
     if (sim.phase !== 'away') this.viewS = sim.shown;
     const pn = BED_Y - sim.plateY * U;
     bits.plate.v = (pn - pb) / dt;
@@ -547,7 +462,6 @@ export class App {
     // the lever follows the hand (or the robot) with a bit of spring
     this.leverV += ((sim.pressAmount - this.lever) * 700 - this.leverV * 30) * dt;
     this.lever += this.leverV * dt;
-    if (demo) sim.noHeatT = 1e9;
     // trapdoor: opens once the bed has tossed the scrap up, shuts before the next object arrives
     if (this.trapT > 0) {
       this.trapT -= dt;
@@ -556,7 +470,7 @@ export class App {
     const want = this.trapT > 0 && this.trapT < TRAP_TIME - 0.34 ? 1 : 0;
     this.trap += (want - this.trap) * (1 - Math.exp(-(want ? 22 : 16) * dt));
     this.r.bits.trapOpen = this.trap > 0.5;
-    if (!wasOpen && this.r.bits.trapOpen && !demo) this.audio.trapdoor();
+    if (!wasOpen && this.r.bits.trapOpen) this.audio.trapdoor();
     this.r.bits.update(dt);
     this.beltOffset += sim.beltVel * U * dt;
     this.binShake = Math.max(0, this.binShake - dt * 1.6);
@@ -672,7 +586,6 @@ export class App {
     this.real.powerupsOn = !this.tutorial.active;
     this.real.ordersOn = live && !this.tutorial.active;
     if (live) this.hud.setOrder(this.real.order, this.real.ordersDone);
-    platform.play(live && !this.paused && this.fin.state !== 'stats');
     this.leverGlow += (this.leverGlowTo - this.leverGlow) * Math.min(1, real * 6);
     // audio levels
     const moving = Math.min(1, Math.abs(sim.plateVel) / (CONFIG.press.lowerSpeed * 0.9));
@@ -743,7 +656,6 @@ export class App {
       crates: this.crates,
       tag: { name: def.name, price, golden: !!this.view?.golden },
       tension: this.tension,
-      landing: this.landingBlend,
       dim: this.dimNow,
       flash: this.flash,
       flashColor: this.flashColor,
@@ -791,7 +703,7 @@ export class App {
       panelOpen: () => app.hud.panelIsOpen,
       openPanel: () => app.hud.setPanel(true),
       get narrow() { return app.hud.isSheetMode; },
-      busy: () => app.paused || !!app.landing || app.fin.state !== 'idle' || app.tension > 0.03,
+      busy: () => app.paused || app.fin.state !== 'idle' || app.tension > 0.03,
       reveal: (n) => {
         document.body.dataset.tut = String(n);
       },
@@ -875,7 +787,6 @@ export class App {
   private showStats() {
     const s = this.real;
     this.save();
-    platform.cheer();
     this.finaleScreen.show(
       { time: s.playTime, crushed: s.crushed, earned: s.earned, overheats: s.overheats, prestige: s.prestige, nextBonusPct: Math.round(ECON.prestigeBonus * (s.prestige + 1) * 100) },
       this.reduced,
@@ -891,9 +802,8 @@ export class App {
     this.audio.setMusicDuck(0);
   }
 
-  private async doPrestige() {
+  private doPrestige() {
     this.finaleScreen.hide();
-    await platform.adBreak((on) => this.audio.setMuted(on || this.settings.muted || this.siteMuted));
     this.fin = { state: 'idle', t: 0 };
     this.view = null;
     const events = this.real.prestigeReset();
@@ -907,7 +817,6 @@ export class App {
 
   /** Dev: line up the Diamond so a held press breaks it in about six seconds. */
   devFinale() {
-    if (this.landing) this.skipLanding();
     const s = this.real;
     s.unlocked.fill(true);
     s.select(DIAMOND);
@@ -991,12 +900,6 @@ export class App {
           this.flashColor = e.golden ? [1, 0.78, 0.25] : [1, 0.92, 0.8];
           this.view = null;
           this.trapT = TRAP_TIME;
-          if (!live) {
-            // the title screen just carries on to the next object
-            this.demoIdx = (this.demoIdx + 1) % DEMO_ORDER.length;
-            this.demo.select(DEMO_ORDER[this.demoIdx]);
-            break;
-          }
           if (e.finale) {
             this.startFinale();
             break;

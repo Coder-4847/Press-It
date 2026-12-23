@@ -1,3 +1,4 @@
+import { BUILD } from '../guard';
 import { gsap } from 'gsap';
 import { FINISHES } from '../config';
 
@@ -38,6 +39,7 @@ export class SettingsMenu {
     el.innerHTML = `
       <div class="modal" role="dialog" aria-label="Paused">
         <h2>Paused</h2>
+        <small class="build">Version ${BUILD}</small>
         <label class="row"><span>Volume</span><input type="range" id="sVol" min="0" max="1" step="0.01" /></label>
         <label class="row"><span>Music</span><input type="range" id="sMus" min="0" max="1" step="0.01" /></label>
         <label class="row sw"><span>Mute everything</span><input type="checkbox" id="sMute" /><i></i></label>
