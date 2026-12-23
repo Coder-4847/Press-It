@@ -9,7 +9,7 @@ import {
   BED_Y, CX, GEO, U, drawAppraiser, drawBed, drawBinFront, drawConveyor, drawCurtain, drawHatch, drawLever, drawMachineLive,
   drawMachineStatic, drawPlate, drawTag, drawFloorLever, floorGrip, wallGrip, type MachineState,
 } from './machine';
-import { clamp, grainTile, lerp, makeCanvas, type Ctx } from './paint';
+import { canvasLoss, clamp, grainTile, lerp, makeCanvas, type Ctx } from './paint';
 import { drawLampLight, drawRoomDynamic, drawRoomStatic, FLOOR_Y, type RoomState } from './room';
 
 export interface ItemView {
@@ -54,7 +54,12 @@ const FOCUS = { x0: 150, x1: 1290, y0: 6, y1: 992 };
 const FOCUS_PORTRAIT = { x0: 366, x1: 1100, y0: 14, y1: 1118 };
 
 export class Renderer2D {
-  readonly g: Ctx;
+  g!: Ctx;
+  /** what's drawn on: the page's own canvas, or a stand-in laid over it if that one died */
+  private screen: HTMLCanvasElement;
+  private wiped = false;
+  private lostAt = 0;
+  private swaps = 0;
   readonly bits = new Bits(GEO);
   dpr = 1;
   w = 1;
@@ -81,8 +86,46 @@ export class Renderer2D {
   private shakeOff = { x: 0, y: 0 };
 
   constructor(readonly canvas: HTMLCanvasElement) {
-    this.g = canvas.getContext('2d', { alpha: false })!;
+    this.screen = canvas;
+    canvasLoss.onRestored = () => (this.wiped = true);
+    this.attach();
+  }
+
+  private attach() {
+    this.g = this.screen.getContext('2d', { alpha: false, willReadFrequently: canvasLoss.software })!;
+    this.screen.addEventListener('contextrestored', () => canvasLoss.onRestored());
     this.grainPat = this.g.createPattern(this.grain, 'repeat');
+  }
+
+  /** Recover from lost graphics memory. False while there's nothing to draw on. */
+  private heal(): boolean {
+    const gone = (g: Ctx | null | undefined) => !!g?.isContextLost?.();
+    if (gone(this.g) || gone(this.cache?.c.getContext('2d'))) {
+      const now = performance.now();
+      this.lostAt ||= now;
+      if (now - this.lostAt < 1200) return false;
+      // the browser isn't giving it back: start again on a new canvas, the second time without the GPU
+      this.lostAt = 0;
+      canvasLoss.software = ++this.swaps > 1;
+      const c = document.createElement('canvas');
+      c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+      if (this.screen !== this.canvas) this.screen.remove();
+      this.canvas.after(c);
+      this.screen = c;
+      this.attach();
+      this.resize();
+      this.bits.remake();
+      this.wiped = true;
+    }
+    this.lostAt = 0;
+    if (this.wiped) {
+      this.wiped = false;
+      this.grain = grainTile(256);
+      this.grainPat = this.g.createPattern(this.grain, 'repeat');
+      this.cache = null;
+      this.bits.wiped();
+    }
+    return true;
   }
 
   /** Design px per local unit for an object. */
@@ -114,8 +157,8 @@ export class Renderer2D {
     // cap the backing store (~4 MP, ~2 MP on low) so big high-density screens stay smooth
     const budget = this.low ? 2.2e6 : 4.2e6;
     this.dpr = Math.max(0.75, Math.min(window.devicePixelRatio || 1, this.low ? 1.25 : 2, Math.sqrt(budget / (this.w * this.h))));
-    this.canvas.width = Math.round(this.w * this.dpr);
-    this.canvas.height = Math.round(this.h * this.dpr);
+    this.screen.width = Math.round(this.w * this.dpr);
+    this.screen.height = Math.round(this.h * this.dpr);
     this.computeViews();
   }
 
@@ -227,6 +270,7 @@ export class Renderer2D {
 
   // ---------------------------------------------------------------- frame
   render(f: FrameState) {
+    if (!this.heal()) return;
     const g = this.g;
     const L = f.machine.levels;
     const key = JSON.stringify(L) + '|' + f.machine.prestige + '|' + f.room.diamondOwned;

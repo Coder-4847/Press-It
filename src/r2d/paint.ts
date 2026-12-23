@@ -186,10 +186,18 @@ export function rng(seed: number) {
   };
 }
 
+/**
+ * Browsers can throw away a canvas's graphics memory (driver reset, a long spell in a background tab).
+ * It comes back blank, so whoever draws has to know. `software` keeps canvases off the GPU for good.
+ */
+export const canvasLoss = { software: false, onRestored: () => {} };
+
 export function makeCanvas(w: number, h: number) {
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(w));
   c.height = Math.max(1, Math.round(h));
+  if (canvasLoss.software) c.getContext('2d', { willReadFrequently: true });
+  c.addEventListener('contextrestored', () => canvasLoss.onRestored());
   return c;
 }
 

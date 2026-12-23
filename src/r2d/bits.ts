@@ -98,12 +98,12 @@ export class Bits {
   pile: HTMLCanvasElement;
   /** scale on particle counts (low quality) */
   density = 1;
-  private pg: Ctx;
+  private pg!: Ctx;
   private heights: Float32Array;
   private col = 6;
   private emptying = 0;
-  private decal: HTMLCanvasElement;
-  private dg: Ctx;
+  private decal!: HTMLCanvasElement;
+  private dg!: Ctx;
   private decalT = 99;
   private fadeAcc = 0;
   private drips: Drip[] = [];
@@ -115,13 +115,26 @@ export class Bits {
   constructor(public geo: Geometry) {
     const w = geo.binX1 - geo.binX0;
     const h = geo.binBottom - geo.binTop;
-    this.pile = makeCanvas(w * 2, h * 2);
-    this.pg = this.pile.getContext('2d')!;
-    this.pg.scale(2, 2);
     this.heights = new Float32Array(Math.ceil(w / this.col) + 1);
+    this.pile = makeCanvas(w * 2, h * 2);
+    this.remake();
+  }
+
+  /** New canvases for the scrap pile and the wall stains. */
+  remake() {
+    this.pile = makeCanvas(this.pile.width, this.pile.height);
+    this.pg = this.pile.getContext('2d')!;
     this.decal = makeCanvas(DEC.w * DEC.k, DEC.h * DEC.k);
     this.dg = this.decal.getContext('2d')!;
+    this.wiped();
+  }
+
+  /** The canvases came back blank, with their scaling reset: start a fresh pile. */
+  wiped() {
+    this.pg.setTransform(2, 0, 0, 2, 0, 0);
     this.dg.setTransform(DEC.k, 0, 0, DEC.k, -DEC.x * DEC.k, -DEC.y * DEC.k);
+    this.heights.fill(0);
+    this.puffs.clear();
   }
 
   /** Add a piece. Anything not given gets a sensible default. */

@@ -224,6 +224,7 @@ export class App {
         this.save();
       } else {
         this.last = performance.now();
+        this.r.invalidate();
         if (!this.paused) this.audio.resume();
       }
     });
