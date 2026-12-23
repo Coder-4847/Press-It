@@ -176,7 +176,7 @@ export class Tutorial {
       }
       case 'heat':
         tape = 'Watch the heat';
-        text = 'Let go to cool down. At <b>100</b> the press locks up. Finish something past <b>75</b> for <b>+25%</b>.';
+        text = 'Let go to cool down. At <b>100</b> the press locks up. Finish something past <b>75</b> for <b>+25%</b>, and more each time in a row.';
         spot = h.dial();
         next = true;
         if (s.locked || (!this.replay && this.t > 9)) this.go(this.resumeTo);

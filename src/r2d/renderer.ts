@@ -352,11 +352,12 @@ export class Renderer2D {
       g.translate(-v.x, -(y - (def.h * scale) / 2));
     }
     // contact shadow
+    const ex = def.soft.extent();
     g.fillStyle = 'rgba(0,0,0,0.35)';
     g.beginPath();
-    g.ellipse(v.x, y + 2, (def.w * scale * (1 + (1 - v.s) * def.bulge * 0.6)) / 2, 7, 0, 0, Math.PI * 2);
+    g.ellipse(v.x + ((ex.x0 + ex.x1) / 2) * scale, y + 2, ((ex.x1 - ex.x0) * scale) / 2 + 4, 7, 0, 0, Math.PI * 2);
     g.fill();
-    drawItem(g, def, v.x, y, { d: v.damage, s: v.s, t: time, strain: v.strain }, this.painter, v.golden, scale);
+    drawItem(g, def, v.x, y, { d: v.damage, t: time, strain: v.strain }, this.painter, v.golden, scale);
     g.restore();
   }
 }

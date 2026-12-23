@@ -1,3 +1,4 @@
+import { orderText, type Order } from '../game/orders';
 import { gsap } from 'gsap';
 import { OBJECTS, POWERUPS, UPGRADES, type ObjectKind, type PowerupId, type UpgradeId } from '../config';
 import { describeUpgrade, unlockCost, upgradeCost, type Levels } from '../game/upgrades';
@@ -86,6 +87,7 @@ export class Hud {
   constructor(private root: HTMLElement, private h: HudHandlers) {
     root.innerHTML = `
       <div class="money" id="moneyBox"><span class="lbl">PETTY CASH</span><span class="val" id="money"></span><span class="sub">OBJECTS CRUSHED <b id="crushed">0</b></span></div>
+      <div class="order" id="order" aria-live="polite"><span class="otape">WORK ORDER</span><span class="otext" id="otext"></span><span class="obar"><i id="obar"></i></span><span class="ofoot"><b id="ocount"></b><em id="opay"></em></span><span class="ostamp">DONE</span></div>
       <div class="pchips" id="pchips"></div>
       <div class="topright">
         <div class="sound">
@@ -110,7 +112,7 @@ export class Hud {
       <div class="toast" id="toast"></div>
       <div id="orbs"></div>
       <div id="floaters"></div>`;
-    for (const id of ['moneyBox', 'money', 'crushed', 'mute', 'vol', 'gauge', 'track', 'fill', 'gval', 'gnote', 'banner', 'btxt', 'bsub', 'bbar', 'strip', 'floaters', 'panel', 'panelBtn', 'panelClose', 'cards', 'toast', 'orbs', 'pchips']) {
+    for (const id of ['moneyBox', 'money', 'crushed', 'mute', 'vol', 'gauge', 'track', 'fill', 'gval', 'gnote', 'banner', 'btxt', 'bsub', 'bbar', 'strip', 'floaters', 'panel', 'panelBtn', 'panelClose', 'cards', 'toast', 'orbs', 'pchips', 'order', 'otext', 'obar', 'ocount', 'opay']) {
       this.el[id] = root.querySelector('#' + id)!;
     }
     this.buildStrip();
@@ -169,10 +171,18 @@ export class Hud {
     const top = wideShort ? 6 : this.el.moneyBox.getBoundingClientRect().bottom - this.root.getBoundingClientRect().top + 8;
     return { right: 0, bottom: Math.max(baseBottom, w), top };
   }
+  private stripTopGap() {
+    const r = this.root.getBoundingClientRect();
+    return Math.max(0, r.bottom - this.el.strip.getBoundingClientRect().top);
+  }
   private applyPanelWidth(w: number) {
     const sheet = this.isSheet();
     this.root.style.setProperty('--panel-w', (sheet ? 0 : w) + 'px');
     const i = this.insets(w);
+    // on phones the slip sits on the floor beside the lever, clear of the press
+    this.el.order.style.top = sheet ? 'auto' : '';
+    this.el.order.style.bottom = sheet ? this.stripTopGap() + 8 + 'px' : '';
+    this.el.order.classList.toggle('slim', sheet);
     this.h.onPanelWidth(i.right, i.bottom, i.top);
   }
   /** Re-send the layout insets (after a resize or when the strip moves). */
@@ -404,6 +414,37 @@ export class Hud {
       .to(e, { opacity: 0, duration: 0.45, ease: 'power1.in' }, '-=0.45');
   }
 
+  // ---------------------------------------------------------------- work order
+  private orderKey = '';
+  setOrder(o: Order | null, n: number) {
+    const key = o ? `${n}|${o.kind}|${o.got}` : '';
+    if (key === this.orderKey) return;
+    const grew = this.orderKey.startsWith(`${n}|`) && o;
+    this.orderKey = key;
+    if (!o) return;
+    this.el.otext.textContent = orderText(o);
+    this.el.ocount.textContent = `${o.got}/${o.need}`;
+    this.el.opay.textContent = '+' + shortMoney(o.reward);
+    (this.el.obar as HTMLElement).style.width = (o.got / o.need) * 100 + '%';
+    if (grew) gsap.fromTo(this.el.order, { scale: 1.06 }, { scale: 1, duration: 0.35, ease: 'back.out(3)' });
+    else {
+      this.el.order.classList.remove('done');
+      this.el.order.classList.add('show');
+      gsap.fromTo(this.el.order, { x: -260, rotation: -7 }, { x: 0, rotation: -1.4, duration: 0.6, ease: 'back.out(1.4)' });
+    }
+  }
+  /** Stamp it, pay it, take it away. Returns where the money comes from. */
+  finishOrder(): { x: number; y: number } {
+    const e = this.el.order;
+    (this.el.obar as HTMLElement).style.width = '100%';
+    this.el.ocount.textContent = this.el.ocount.textContent!.replace(/^\d+\/(\d+)$/, '$1/$1');
+    e.classList.add('done');
+    gsap.fromTo(e.querySelector('.ostamp'), { scale: 2.6, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.2, ease: 'power3.in' });
+    gsap.to(e, { x: -280, rotation: -9, duration: 0.45, delay: 1.5, ease: 'power2.in', onComplete: () => e.classList.remove('show') });
+    const r = e.getBoundingClientRect(), o = this.root.getBoundingClientRect();
+    return { x: r.left - o.left + r.width / 2, y: r.top - o.top + r.height / 2 };
+  }
+
   // ---------------------------------------------------------------- gauge & status
   placeGauge(xPx: number, topPx: number, heightPx: number) {
     const g = this.el.gauge;
@@ -437,7 +478,7 @@ export class Hud {
   avoid: (() => DOMRect) | null = null;
   private reservedRects(): DOMRect[] {
     const out: DOMRect[] = [];
-    for (const id of ['moneyBox', 'pchips', 'strip', 'panel', 'gauge', 'banner']) {
+    for (const id of ['moneyBox', 'order', 'pchips', 'strip', 'panel', 'gauge', 'banner']) {
       const e = this.el[id];
       if (!e) continue;
       if (id === 'panel' && !this.panelOpen) continue;

@@ -228,3 +228,20 @@ Feedback from the owner: everything exploded the same scripted way; cans should 
 **NOT verified**
 - Nobody has listened to the sound yet; it is measured, not heard.
 - Real phones and real GPUs.
+
+## Realistic crushing, work orders, CrazyGames build
+
+Feedback from the owner: crushing doesn't look realistic or normal.
+
+**What changed**
+- **Crushing.** Drawings used to be scaled down evenly. Each object is now a soft body squeezed between the real plate and bed: cans buckle at a random weak ring, ducks squash and spring back, melons bulge and split, gold spreads, balls and diamonds barely move before they crack. Pieces under the plate are mashed or crumbled.
+- **Reasons to stay.** Work orders, hot streaks and a red-hot bonus above 90. A full bin is now rammed into a bale and pushed out.
+- **CrazyGames.** Separate build with their SDK (play start/stop, mute switch, big moments, an ad break before prestige), covers, preview videos, listing text and zip in `crazygames/`.
+- **Pacing.** Rebalanced for work-order income. Balance bot: first upgrade 12 s, longest gap 2.9 min, Diamond at 64 min.
+
+**Verified**
+- `tsc`, all tests, balance bot, both builds. Tutorial, finale, overheat, prestige and save played in a real browser with no errors; layout clear at 18 sizes.
+- SDK calls checked against a stand-in, and the game still runs when the SDK is blocked.
+
+**NOT verified**
+- The real CrazyGames SDK (only runs on their site), real phones and GPUs, and nobody has listened to the sound.

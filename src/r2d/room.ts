@@ -349,7 +349,7 @@ export function drawRoomDynamic(g: Ctx, s: RoomState, time: number, magnetPulse:
     g.fillStyle = glow;
     g.fillRect(CASE.x - 60, 520, CASE.w + 120, 220);
     const bob = Math.sin(time * 1.3) * 3;
-    drawItem(g, gem, CASE.x + CASE.w / 2, 690 + bob, { d: 0, s: 1, t: time, strain: 0 }, pr, false, 0.48);
+    drawItem(g, gem, CASE.x + CASE.w / 2, 690 + bob, { d: 0, t: time, strain: 0 }, pr, false, 0.48);
     // glint
     const gl = (Math.sin(time * 1.7) + 1) / 2;
     g.save();

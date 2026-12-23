@@ -58,8 +58,16 @@ describe('crushing', () => {
     expect(ev.some((e) => e.type === 'impact')).toBe(true);
     expect(sim.contact).toBe(true);
     expect(sim.toughnessLeft).toBeLessThan(OBJECTS[0].toughness);
-    // plate sits on the object top
-    expect(sim.plateY).toBeCloseTo(sim.objTop, 1);
+    // the plate rests on the object as it stands, even while it's still following a buckle down
+    for (let seed = 1; seed <= 200; seed++) {
+      let n = seed;
+      const s = new Sim(0, { powerups: false, rng: () => (n = (n * 16807) % 2147483647) / 2147483647 });
+      while (s.phase !== 'ready') s.update(1 / 120, false);
+      run(s, 0.6, true);
+      expect(s.contact).toBe(true);
+      expect(s.plateY, `seed ${seed}`).toBeCloseTo(s.shown * OBJECTS[0].height * CONFIG.objectScale, 1);
+      expect(s.plateY).toBeGreaterThanOrEqual(s.objTop - 0.05);
+    }
   });
 
   it('keeps damage when released and the plate rises', () => {

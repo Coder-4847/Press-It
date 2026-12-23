@@ -1,8 +1,9 @@
 // Pure game simulation: plate motion, contact, damage, heat, payout, object flow.
 // No rendering or audio in here; the renderer reads state and reacts to events.
-import { CONFIG, ECON, OBJECTS, POWERUPS, POWERUP_RULES, type ObjectDef, type PowerupId, type UpgradeId } from '../config';
+import { CONFIG, ECON, OBJECTS, POWERUPS, POWERUP_RULES, UPGRADES, type ObjectDef, type PowerupId, type UpgradeId } from '../config';
 import { defaultStats, deriveStats, emptyLevels, unlockCost, upgradeCost, type Levels, type PressStats } from './upgrades';
 import type { SaveData } from './save';
+import { makeOrder, orderText, type Order, type OrderKind } from './orders';
 
 export { defaultStats };
 export type { PressStats };
@@ -14,7 +15,9 @@ export type SimEvent =
   | { type: 'discard'; objIndex: number; damage: number }
   | { type: 'impact'; speed: number; objIndex: number }
   | { type: 'stage'; stage: number; objIndex: number }
-  | { type: 'break'; objIndex: number; payout: number; risk: boolean; heat: number; golden: boolean; goldRush: boolean; finale: boolean }
+  | { type: 'break'; objIndex: number; payout: number; risk: boolean; heat: number; golden: boolean; goldRush: boolean; finale: boolean; heatBonus: number; streak: number }
+  | { type: 'orderNew' }
+  | { type: 'orderDone'; text: string; reward: number }
   | { type: 'yield'; k: number; objIndex: number }
   | { type: 'slam'; objIndex: number }
   | { type: 'reset'; objIndex: number }
@@ -139,6 +142,16 @@ export class Sim {
   binCount = 0;
   private cycleEarned = 0;
 
+  // ---- hot streak + work orders
+  /** Objects broken in a row with the dial past 75. */
+  streak = 0;
+  order: Order | null = null;
+  ordersDone = 0;
+  /** The desk only hands out orders once the tutorial is over. */
+  ordersOn = false;
+  private orderWait = 1.2;
+  private lastOrder?: OrderKind;
+
   // run stats (finale screen, Phase 3)
   crushed = 0;
   earned = 0;
@@ -167,6 +180,8 @@ export class Sim {
       this.noHeatT = sv.powerups.coolant;
       this.goldenQueued = sv.goldenQueued;
       this.beaten = sv.beaten;
+      this.order = sv.order ? { ...sv.order } : null;
+      this.ordersDone = sv.ordersDone;
       this.stats = deriveStats(this.levels, this.prestige);
       startIndex = sv.selected;
     }
@@ -183,7 +198,7 @@ export class Sim {
     return {
       v: 1, money: Math.floor(this.money), levels: { ...this.levels }, unlocked: [...this.unlocked], selected: this.selectedIndex,
       crushed: this.crushed, earned: this.earned, overheats: this.overheats, playTime: this.playTime, volume, muted, savedAt: 0,
-      prestige: this.prestige, beaten: this.beaten, music: 0.55, reducedMotion: null, lowQuality: false, hints: 0,
+      prestige: this.prestige, beaten: this.beaten, order: this.order ? { ...this.order } : null, ordersDone: this.ordersDone, music: 0.55, reducedMotion: null, lowQuality: false, hints: 0,
       powerups: { overdrive: this.active.overdrive, coolant: this.active.coolant, goldrush: this.active.goldrush, nitro: this.active.nitro },
       goldenQueued: this.goldenQueued || this.goldenActive,
     };
@@ -235,7 +250,7 @@ export class Sim {
     this.phase = 'rollIn';
     this.rollT = 0;
     this.stage = 0;
-    this.yields = makeYields(OBJECTS[index], Math.random);
+    this.yields = makeYields(OBJECTS[index], this.rng);
     this.yielded = 0;
     this.shown = 1;
     this.contact = false;
@@ -273,6 +288,9 @@ export class Sim {
     this.cycleEarned = 0;
     this.goldenQueued = false;
     this.goldenActive = false;
+    this.streak = 0;
+    this.order = null;
+    this.orderWait = 3;
     this.noHeatT = 0;
     for (const k of Object.keys(this.active) as PowerupId[]) this.active[k] = 0;
     this.pending = [];
@@ -310,6 +328,30 @@ export class Sim {
     return true;
   }
 
+  // ---------------------------------------------------------------- work orders
+  private updateOrders(dt: number) {
+    if (!this.ordersOn || this.order) return;
+    this.orderWait -= dt;
+    if (this.orderWait > 0) return;
+    this.order = makeOrder(this.ordersDone, { unlocked: this.unlocked, payoutMult: this.stats.payoutMult, canBuy: UPGRADES.some((u) => this.levels[u.id] < u.levels) }, this.rng, this.lastOrder);
+    this.events.push({ type: 'orderNew' });
+  }
+
+  /** Something happened that may count toward the current order (`to` sets the count outright). */
+  private workOn(kind: OrderKind, to?: number, obj?: number) {
+    const o = this.order;
+    if (!o || o.kind !== kind || (kind === 'crush' && obj !== o.obj)) return;
+    o.got = to ?? o.got + 1;
+    if (o.got < o.need) return;
+    this.money += o.reward;
+    this.earned += o.reward;
+    this.ordersDone++;
+    this.lastOrder = o.kind;
+    this.order = null;
+    this.orderWait = 2.6;
+    this.events.push({ type: 'orderDone', text: orderText(o), reward: o.reward });
+  }
+
   // ---------------------------------------------------------------- shop
   upgradeCostNow(id: UpgradeId): number | null {
     return upgradeCost(id, this.levels[id]);
@@ -325,6 +367,7 @@ export class Sim {
     this.levels[id]++;
     this.stats = deriveStats(this.levels, this.prestige);
     this.events.push({ type: 'purchase', id, level: this.levels[id] });
+    this.workOn('buy');
     return true;
   }
   objectCost(i: number): number {
@@ -377,6 +420,7 @@ export class Sim {
         break;
     }
     this.events.push({ type: 'powerupStart', kind, duration: dur });
+    this.workOn('catch');
     return true;
   }
 
@@ -445,6 +489,7 @@ export class Sim {
     this.time += dt;
     this.playTime += dt;
     this.updatePowerups(dt);
+    this.updateOrders(dt);
 
     // ---- object flow
     if (this.phase === 'away') {
@@ -521,7 +566,7 @@ export class Sim {
     this.contact = canPress && hasObj && this.plateY <= this.objTop + hold;
     if (this.contact) {
       this.contactTime += dt;
-      this.toughnessLeft -= this.forceNow * this.strain * frac * dt;
+      this.toughnessLeft -= Math.min(this.forceNow * this.strain * frac, this.def.toughness / P.minCrushTime) * dt;
       if (this.noHeatT <= 0) this.heat += H.perSec * this.stats.heatMult * frac * dt;
     } else {
       this.contactTime = 0;
@@ -559,6 +604,8 @@ export class Sim {
       this.locked = true;
       this.retracting = true;
       this.overheats++;
+      this.streak = 0;
+      if (this.order?.kind === 'clean' || this.order?.kind === 'streak') this.order.got = 0;
       this.contact = false;
       this.events.push({ type: 'overheat' });
     } else if (this.locked && this.heat <= H.unlockAt) {
@@ -577,9 +624,12 @@ export class Sim {
     const risk = this.heat >= H.riskZone;
     const goldRush = this.active.goldrush > 0;
     const golden = this.goldenActive;
+    // running hot pays; doing it again and again without tripping the cutout pays more
+    this.streak = risk ? this.streak + 1 : 0;
+    const heatBonus = risk ? (this.heat >= H.redZone ? H.redBonus : H.riskBonus) * (1 + H.streakStep * Math.min(H.streakMax, this.streak - 1)) : 1;
     let payout = 0;
     if (!def.finale) {
-      payout = Math.round(def.payout * this.stats.payoutMult * (risk ? H.riskBonus : 1) * (goldRush ? POWERUP_RULES.goldRush : 1) * (golden ? POWERUP_RULES.golden : 1));
+      payout = Math.round(def.payout * this.stats.payoutMult * heatBonus * (goldRush ? POWERUP_RULES.goldRush : 1) * (golden ? POWERUP_RULES.golden : 1));
       this.money += payout;
       this.earned += payout;
       this.cycleEarned += payout;
@@ -587,7 +637,11 @@ export class Sim {
     }
     this.crushed++;
     if (def.finale) this.beaten++;
-    this.events.push({ type: 'break', objIndex: this.objIndex, payout, risk, heat: this.heat, golden, goldRush, finale: !!def.finale });
+    this.events.push({ type: 'break', objIndex: this.objIndex, payout, risk, heat: this.heat, golden, goldRush, finale: !!def.finale, heatBonus, streak: this.streak });
+    this.workOn('crush', undefined, this.objIndex);
+    this.workOn('clean');
+    this.workOn('streak', this.streak);
+    if (risk) this.workOn('hot');
     if (this.binCount >= ECON.binBreaks) {
       const bonus = Math.round(this.cycleEarned * this.stats.binBonus);
       this.money += bonus;
@@ -595,6 +649,7 @@ export class Sim {
       this.binCount = 0;
       this.cycleEarned = 0;
       this.events.push({ type: 'binEmptied', bonus });
+      this.workOn('bin');
     }
     this.phase = 'away';
     this.awayT = 0;

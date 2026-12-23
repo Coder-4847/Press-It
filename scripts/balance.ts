@@ -68,6 +68,7 @@ function run(WITH_POWERUPS: boolean) {
   let seed = 12345;
   const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const sim = new Sim(0, { powerups: WITH_POWERUPS, rng });
+  sim.ordersOn = true;
   const purchases: Purchase[] = [];
   let hot = false;
   let diamondBroken = 0;

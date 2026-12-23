@@ -1,3 +1,4 @@
+import { platform } from './platform';
 import { gsap } from 'gsap';
 import { CONFIG, FINALE, FINISHES, OBJECTS, POWERUPS, UPGRADES, ECON, type ObjectDef } from './config';
 import { Sim, type SimEvent } from './game/sim';
@@ -72,6 +73,8 @@ export class App {
   private tutorial!: Tutorial;
   paused = false;
   private noSave = false;
+  /** the site's own mute switch, on top of the player's */
+  private siteMuted = false;
 
   /** The object on the press right now (null while the belt is empty). */
   private view: { def: ObjectDef; inst: ItemDef; golden: boolean } | null = null;
@@ -105,6 +108,7 @@ export class App {
   private beltOffset = 0;
   private trap = 0;
   private trapT = 0;
+  private carryV = 0;
   private binShake = 0;
   private magnetPulse = 0;
   private stampT = 0;
@@ -167,6 +171,11 @@ export class App {
       onPanelWidth: (right, bottom, top) => this.r.setInsets(right, bottom, top),
       onPause: () => this.setPaused(true),
     });
+    platform.onMute = (m) => {
+      this.siteMuted = m;
+      this.applySettings();
+    };
+    void platform.init();
     this.settingsMenu = new SettingsMenu(this.appRoot, this.settings, {
       onChange: (v) => this.updateSettings(v, true),
       onResume: () => this.setPaused(false),
@@ -177,7 +186,7 @@ export class App {
       },
     });
     this.finaleScreen = new FinaleScreen(this.appRoot, {
-      onPrestige: () => this.doPrestige(),
+      onPrestige: () => void this.doPrestige(),
       onContinue: () => this.continueAfterFinale(),
     });
 
@@ -249,7 +258,7 @@ export class App {
   private applySettings(qualityChanged = false) {
     const s = this.settings;
     this.audio.setVolume(s.volume);
-    this.audio.setMuted(s.muted);
+    this.audio.setMuted(s.muted || this.siteMuted);
     this.audio.setMusicLevel(s.music);
     this.r.motion = s.reducedMotion ? 0.2 : 1;
     document.body.classList.toggle('reduced-motion', s.reducedMotion);
@@ -264,6 +273,7 @@ export class App {
     if (p === this.paused || this.landing) return;
     if (p && (this.fin.state === 'freeze' || this.fin.state === 'slow' || this.fin.state === 'stats')) return;
     this.paused = p;
+    platform.play(!p);
     this.pressSources.clear();
     this.pressing = false;
     if (p) {
@@ -392,6 +402,9 @@ export class App {
       if (e.code === 'Space') {
         e.preventDefault();
         if (!e.repeat) this.setPress('key', true);
+      } else if (e.code === 'ArrowDown') {
+        e.preventDefault();
+        if (!e.repeat) this.setPress('arrow', true);
       } else if (e.code in KEYS && !e.repeat) {
         const i = KEYS[e.code];
         if (this.sim.unlocked[i]) this.select(i);
@@ -405,6 +418,7 @@ export class App {
     });
     window.addEventListener('keyup', (e) => {
       if (e.code === 'Space') this.setPress('key', false);
+      if (e.code === 'ArrowDown') this.setPress('arrow', false);
     });
     window.addEventListener('blur', () => {
       this.pressSources.clear();
@@ -511,6 +525,14 @@ export class App {
     // whatever is still lying on the bed gets shoved along by the next object
     const inst = this.view?.inst;
     bits.pusher = sim.phase === 'rollIn' && inst ? CX + sim.objX * U + (inst.w * this.r.itemScale(sim.def, inst)) / 2 : null;
+    // the object is squeezed between the plate and the bed, and sways when the belt stops
+    if (inst && sim.phase !== 'away') {
+      const k = 1 / this.r.itemScale(sim.def, inst);
+      const over = sim.phase === 'ready' ? sim.plateY * U * k : 1e6;
+      const v = sim.phase === 'rollIn' ? sim.beltVel * U : 0;
+      inst.soft.step(dt, over, Math.max(-9000, Math.min(9000, (this.carryV - v) / dt)) * k * 0.14);
+      this.carryV = v;
+    }
     // the lever follows the hand (or the robot) with a bit of spring
     this.leverV += ((sim.pressAmount - this.lever) * 700 - this.leverV * 30) * dt;
     this.lever += this.leverV * dt;
@@ -637,6 +659,9 @@ export class App {
     this.updateMood(real);
     this.tutorial.update(real);
     this.real.powerupsOn = !this.tutorial.active;
+    this.real.ordersOn = live && !this.tutorial.active;
+    if (live) this.hud.setOrder(this.real.order, this.real.ordersDone);
+    platform.play(live && !this.paused && this.fin.state !== 'stats');
     this.leverGlow += (this.leverGlowTo - this.leverGlow) * Math.min(1, real * 6);
     // audio levels
     const moving = Math.min(1, Math.abs(sim.plateVel) / (CONFIG.press.lowerSpeed * 0.9));
@@ -839,6 +864,7 @@ export class App {
   private showStats() {
     const s = this.real;
     this.save();
+    platform.cheer();
     this.finaleScreen.show(
       { time: s.playTime, crushed: s.crushed, earned: s.earned, overheats: s.overheats, prestige: s.prestige, nextBonusPct: Math.round(ECON.prestigeBonus * (s.prestige + 1) * 100) },
       this.reduced,
@@ -854,8 +880,9 @@ export class App {
     this.audio.setMusicDuck(0);
   }
 
-  private doPrestige() {
+  private async doPrestige() {
     this.finaleScreen.hide();
+    await platform.adBreak((on) => this.audio.setMuted(on || this.settings.muted || this.siteMuted));
     this.fin = { state: 'idle', t: 0 };
     this.view = null;
     const events = this.real.prestigeReset();
@@ -939,7 +966,7 @@ export class App {
           const topY = def.height * CONFIG.objectScale * this.viewS * U;
           if (this.view) {
             const inst = this.view.inst;
-            breakItem(bits, { kind: def.kind, item: inst, painter: this.r.painter, s: this.viewS, flat: def.minCrush, scale: this.r.itemScale(def, inst), golden: this.view.golden, time: this.time, husk: def.mode === 'husk' });
+            breakItem(bits, { kind: def.kind, item: inst, painter: this.r.painter, s: this.viewS, flat: def.minCrush * inst.h, scale: this.r.itemScale(def, inst), golden: this.view.golden, time: this.time, husk: def.mode === 'husk' });
           }
           if (e.golden) {
             goldenBurst(bits, topY);
@@ -966,7 +993,7 @@ export class App {
           // money
           const p = this.r.project(CX, BED_Y - topY - 50);
           const chips = Math.max(3, Math.min(12, Math.round(2 + Math.log2(e.payout + 1))));
-          const tag = e.golden ? 'GOLDEN ×10' : e.goldRush ? 'GOLD RUSH ×2' : e.risk ? `RISK BONUS ×${CONFIG.heat.riskBonus}` : undefined;
+          const tag = e.golden ? 'GOLDEN ×10' : e.goldRush ? 'GOLD RUSH ×2' : e.risk ? `${e.heat >= CONFIG.heat.redZone ? 'RED HOT' : 'HOT'} ×${e.heatBonus.toFixed(2).replace(/0$/, '')}${e.streak > 1 ? ` · STREAK ${e.streak}` : ''}` : undefined;
           this.hud.floatText(p.x, p.y - 30, '+$' + e.payout.toLocaleString('en-US'), {
             big: true,
             tag,
@@ -981,6 +1008,7 @@ export class App {
         }
         case 'reset':
           this.audio.diamondReset();
+          if (this.view) this.view.inst = makeItem(this.view.def.kind, (R() * 1e9) | 0);
           this.hud.toast('Released — the Diamond healed', 'bad');
           this.flash = Math.max(this.flash, this.reduced ? 0 : 0.03);
           break;
@@ -1032,6 +1060,20 @@ export class App {
             this.hud.flyCash(p.x, p.y, 6, (k) => this.audio.coin(k));
             this.hud.setMoney(sim.money, 0.6);
           }
+          break;
+        }
+        case 'orderNew':
+          if (live) this.audio.click();
+          break;
+        case 'orderDone': {
+          if (!live) break;
+          this.audio.stamp();
+          const p = this.hud.finishOrder();
+          gsap.delayedCall(0.3, () => {
+            this.hud.flyCash(p.x, p.y, 8, (k) => this.audio.coin(k));
+            this.hud.setMoney(this.real.money, 0.6);
+          });
+          this.save();
           break;
         }
         case 'powerupSpawn':

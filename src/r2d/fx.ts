@@ -48,8 +48,9 @@ const RES = 1.5;
 
 /** The object as it looks right now (squashed and bent), drawn once into its own canvas. */
 function snapshot(item: ItemDef, st: WarpState, painter: Painter, golden: boolean, scale: number, cracks: boolean) {
-  const w = item.w * scale * (1 + item.bulge) + 170;
-  const h = item.h * scale * Math.max(st.s, 0.1) + 70;
+  const ex = item.soft.extent();
+  const w = 2 * Math.max(-ex.x0, ex.x1) * scale + 120;
+  const h = ex.top * scale + 90;
   const c = makeCanvas(w * RES, h * RES);
   const g = c.getContext('2d')!;
   g.setTransform(RES, 0, 0, RES, (w / 2) * RES, (h - 20) * RES);
@@ -63,7 +64,7 @@ export interface BreakOpts {
   painter: Painter;
   /** height ratio at the moment it gave way */
   s: number;
-  /** height ratio once fully flattened (husks) */
+  /** height it ends up at when flattened, local px (husks) */
   flat: number;
   scale: number;
   golden: boolean;
@@ -74,8 +75,10 @@ export interface BreakOpts {
 
 /** The object gives way. Pieces are cut from the object itself, along the cracks it already had. */
 export function breakItem(bits: Bits, o: BreakOpts) {
-  const st: WarpState = { d: 1, s: o.husk ? o.flat : o.s, t: o.time, strain: 1 };
-  if (o.husk) crumple(bits, o, st);
+  const st: WarpState = { d: 1, t: o.time, strain: 1 };
+  const before = o.item.soft.extent().top;
+  if (o.husk) o.item.soft.flatten(o.flat);
+  if (o.husk) crumple(bits, o, st, before);
   else shatter(bits, o, st);
   loose(bits, o);
   const spark = SPARKY[o.kind];
@@ -94,17 +97,18 @@ function sideBias() {
 }
 
 /** Metal and rubber: one flattened piece, lying there until the bed flips it into the hole. */
-function crumple(bits: Bits, o: BreakOpts, st: WarpState) {
+function crumple(bits: Bits, o: BreakOpts, st: WarpState, before: number) {
   const snap = snapshot(o.item, st, o.painter, o.golden, o.scale, true);
-  const hh = (o.item.h * o.scale * o.flat) / 2;
-  const hw = (o.item.w * o.scale * (1 + o.item.bulge * (1 - o.flat) * 0.8)) / 2;
+  const ex = o.item.soft.extent();
+  const hh = (ex.top * o.scale) / 2;
+  const hw = ((ex.x1 - ex.x0) * o.scale) / 2;
   // recentre the sprite on the husk
   const c = makeCanvas(snap.c.width, (hh * 2 + 40) * RES);
   c.getContext('2d')!.drawImage(snap.c, 0, c.height - snap.c.height);
   const rubber = o.kind === 'duck';
   bits.add({
     kind: 'sprite', mat: GUTS[o.kind].mat, x: CX, y: BED_Y - hh, hw, hh, rot: 0, w: 0, sprite: c, sscale: 1 / RES, front: false,
-    soft: true, sq: Math.max(1, o.s / o.flat), held: true, sq0: rubber ? 1.9 : 1.08 + R() * 0.12, sqv: 0, kick: rubber ? 0.3 + R() * 0.08 : 0.28 + R() * 0.1,
+    soft: true, sq: Math.max(1, before / ex.top), held: true, sq0: rubber ? 1.9 : 1.08 + R() * 0.12, sqv: 0, kick: rubber ? 0.3 + R() * 0.08 : 0.28 + R() * 0.1,
   });
 }
 
@@ -151,6 +155,7 @@ function shatter(bits: Bits, o: BreakOpts, st: WarpState) {
     // broken faces show the inside; original surface keeps its skin. Only where there is object.
     g.globalCompositeOperation = 'source-atop';
     g.lineJoin = 'round';
+    g.lineCap = 'round';
     const edge = (rim: boolean, color: string, lw: number) => {
       g.strokeStyle = color;
       g.lineWidth = lw;
@@ -188,7 +193,7 @@ function shatter(bits: Bits, o: BreakOpts, st: WarpState) {
     const ang = R() * G.lift * (0.3 + near);
     bits.add({
       kind: 'sprite', mat: G.mat, x: CX + cx, y: BED_Y + cy, hw: w * 0.46, hh: h * 0.46, rot: 0, w: rnd(-5, 5) * near + dir * near * 5,
-      vx: dir * Math.cos(ang) * v, vy: -Math.sin(ang) * v, sprite: c, sscale: 1 / RES, juice: G.juice, hot: G.hot ?? 0, front: R() < 0.22 + 0.3 * near,
+      vx: dir * Math.cos(ang) * v, vy: -Math.sin(ang) * v, sprite: c, sscale: 1 / RES, juice: G.juice, hot: G.hot ?? 0, color: item.tint,
     });
   }
   if (G.juice) gush(bits, G.juice, item, scale * o.s, energy, o.kind === 'melon' ? 1 : 0.35, hot1, hot2);

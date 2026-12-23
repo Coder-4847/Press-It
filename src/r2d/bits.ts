@@ -279,7 +279,7 @@ export class Bits {
     const G = this.geo;
     if (this.emptying > 0) {
       this.emptying += dt;
-      if (this.emptying > 0.9) {
+      if (this.emptying > 1.15) {
         this.emptying = 0;
         this.pg.clearRect(0, 0, this.pile.width, this.pile.height);
         this.heights.fill(0);
@@ -319,9 +319,11 @@ export class Bits {
     if (p.kick > 0) {
       p.kick -= dt;
       if (p.kick <= 0) {
-        p.vy = -(620 + R() * 260);
-        p.vx = (R() - 0.5) * 190;
-        p.w = (R() < 0.5 ? -1 : 1) * (4 + R() * 9);
+        // a can flies, a safe barely hops
+        const light = p.mat === 'gold' ? 0.5 : p.mat === 'metal' ? 0.62 : 1;
+        p.vy = -(620 + R() * 260) * light;
+        p.vx = (R() - 0.5) * 190 * light;
+        p.w = (R() < 0.5 ? -1 : 1) * (4 + R() * 9) * light * light;
         p.still = 0;
         p.front = true;
         this.onToss();
@@ -368,6 +370,17 @@ export class Bits {
         p.rot += (Math.round(p.rot / Math.PI) * Math.PI - p.rot) * 0.5;
         if (p.juice && R() < 0.5) this.emit('drop', p.x, G.bedY - 6, side * (300 + R() * 700), -40 - R() * 260, 0.8, 5 + R() * 7, 4, p.juice, 0.95, 2200, 0.6, R() < 0.4 ? 0.1 + R() * 0.3 : 0);
         p.y = Math.min(p.y, G.bedY - Math.min(e, room / 2));
+        if (p.kind === 'sprite' && !p.soft) {
+          // flesh mashes; anything hard is ground into smaller bits
+          if (p.mat === 'flesh') {
+            p.sq = clamp(room / (2 * p.hh), Math.min(p.sq, 0.45), p.sq);
+            p.rot = Math.round(p.rot / Math.PI) * Math.PI;
+          }
+          else if (room < e * 1.25 && p.hw > 11) {
+            this.crumble(p, room);
+            return false;
+          }
+        }
       }
     }
 
@@ -417,6 +430,45 @@ export class Bits {
       }
     }
     return p.y < G.floorY + 260 && p.x > -500 && p.x < 2300;
+  }
+
+  /** A hard piece caught under the plate breaks again, into slices of itself. */
+  private crumble(p: Piece, room: number) {
+    const src = p.sprite!;
+    const n = p.hw > 34 ? 5 : p.hw > 20 ? 4 : 3;
+    const cx = src.width * (0.38 + R() * 0.24), cy = src.height * (0.38 + R() * 0.24);
+    const far = src.width + src.height;
+    let a = R() * 6.28;
+    this.onHit(p.mat, 700, p.hw * 0.6);
+    for (let i = 0; i < n; i++) {
+      const b = a + (6.283 / n) * (0.7 + R() * 0.6);
+      const mid = (a + b) / 2;
+      const edge = (t: number): Pt => {
+        const c = Math.cos(t), s = Math.sin(t);
+        const k = Math.min(c > 0 ? (src.width - cx) / c : c < 0 ? -cx / c : far, s > 0 ? (src.height - cy) / s : s < 0 ? -cy / s : far);
+        return [cx + c * k, cy + s * k];
+      };
+      const pts: Pt[] = [[cx, cy], edge(a), edge(a + (b - a) * 0.33), edge(a + (b - a) * 0.66), edge(b)];
+      a = b;
+      const x0 = Math.min(...pts.map((q) => q[0])), x1 = Math.max(...pts.map((q) => q[0]));
+      const y0 = Math.min(...pts.map((q) => q[1])), y1 = Math.max(...pts.map((q) => q[1]));
+      if (x1 - x0 < 6 || y1 - y0 < 6) continue;
+      const c = makeCanvas(x1 - x0, y1 - y0);
+      const g = c.getContext('2d')!;
+      g.translate(-x0, -y0);
+      g.beginPath();
+      for (const q of pts) g.lineTo(q[0], q[1]);
+      g.clip();
+      g.drawImage(src, 0, 0);
+      const side = Math.sign(p.x - (this.plate.x0 + this.plate.x1) / 2 + (R() - 0.5) * 160) || 1;
+      this.add({
+        kind: 'sprite', mat: p.mat, sprite: c, sscale: p.sscale, color: p.color, hot: p.hot,
+        hw: (x1 - x0) * 0.4 * p.sscale, hh: (y1 - y0) * 0.4 * p.sscale, rot: p.rot + (R() - 0.5) * 0.6, w: (R() - 0.5) * 14,
+        x: p.x + Math.cos(mid) * p.hw * 0.5, y: this.geo.bedY - Math.min(room * 0.5, 14),
+        vx: p.vx * 0.4 + side * (60 + R() * R() * 900), vy: -R() * 220,
+      });
+    }
+    for (let i = 0; i < 3; i++) this.emit('smoke', p.x + (R() - 0.5) * p.hw, this.geo.bedY - 8, (R() - 0.5) * 420, -20 - R() * 70, 0.4 + R() * 0.4, 8, 34, 'rgb(200,194,182)', 0.3, -10, 3);
   }
 
   /** Push overlapping pieces apart so they heap up instead of sinking into each other. */
@@ -495,6 +547,7 @@ export class Bits {
     g.translate(x, y);
     g.rotate(p.rot);
     if (p.soft) g.scale(1 / Math.sqrt(p.sq), p.sq);
+    else if (p.sq !== 1) g.scale(1.12, p.sq);
     switch (p.kind) {
       case 'sprite': {
         const c = p.sprite!;
@@ -622,10 +675,32 @@ export class Bits {
   /** Pile inside the bin window (call with a clip to the window). */
   drawPile(g: Ctx) {
     const G = this.geo;
-    const drop = this.emptying > 0 ? Math.pow(this.emptying / 0.9, 2) * (G.binBottom - G.binTop + 40) : 0;
+    const w = G.binX1 - G.binX0, h = G.binBottom - G.binTop, t = this.emptying;
     g.save();
-    g.globalAlpha = 1 - Math.min(1, this.emptying / 0.9);
-    g.drawImage(this.pile, G.binX0, G.binTop + drop, G.binX1 - G.binX0, G.binBottom - G.binTop);
+    if (t > 0) {
+      // the compactor: rams it into a bale from both sides and above, then shoves the bale out
+      const p = Math.min(1, t / 0.32), sq = p * p;
+      const out = Math.max(0, t - 0.62) / 0.5;
+      const bw = w * (1 - 0.62 * sq), bh = h * (1 - 0.34 * sq);
+      const x = G.binX0 + (w - bw) / 2 + out * out * w * 1.1;
+      g.drawImage(this.pile, x, G.binBottom - bh, bw, bh);
+      if (p === 1) {
+        g.strokeStyle = 'rgba(210,214,218,0.75)';
+        g.lineWidth = 3;
+        for (const k of [0.27, 0.73]) {
+          g.beginPath();
+          g.moveTo(x + bw * k, G.binBottom - bh);
+          g.lineTo(x + bw * k, G.binBottom);
+          g.stroke();
+        }
+      }
+      g.fillStyle = '#4b5258';
+      g.fillRect(G.binX0, G.binTop, (w - bw) / 2 + out * out * w * 1.1, h);
+      if (!out) g.fillRect(x + bw, G.binTop, (w - bw) / 2, h);
+      g.fillStyle = '#6b737a';
+      g.fillRect(x - 7, G.binTop, 7, h);
+      if (!out) g.fillRect(x + bw, G.binTop, 7, h);
+    } else g.drawImage(this.pile, G.binX0, G.binTop, w, h);
     g.restore();
   }
 

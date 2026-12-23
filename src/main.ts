@@ -8,6 +8,7 @@ import '@fontsource/caveat/700.css';
 import './style.css';
 import { gsap } from 'gsap';
 import { App } from './app';
+import { ON_CRAZYGAMES } from './platform';
 import { mountDevPanel } from './ui/devPanel';
 
 const params = new URLSearchParams(location.search);
@@ -34,7 +35,8 @@ if (!canvasOk()) {
     startObject: params.has('obj') && dev ? Math.max(0, parseInt(params.get('obj') ?? '0', 10) || 0) : null,
     fresh: params.get('fresh') === '1',
     prewarm: !dev || params.get('prewarm') === '1',
-    landing: params.get('landing') === '1' || (!dev && params.get('play') !== '1'),
+    // (CrazyGames wants new players dropped straight into the game)
+    landing: params.get('landing') === '1' || (!dev && !ON_CRAZYGAMES && params.get('play') !== '1'),
     autoQuality: !dev && params.get('hooks') !== '1',
   });
   app.start();

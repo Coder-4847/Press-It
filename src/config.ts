@@ -33,19 +33,19 @@ const o = (
 ): ObjectDef => ({ id, kind, name, toughness, payout, unlockCost, height, minCrush, shake, impactShake, hitStopMs, mode, finale });
 
 export const OBJECTS: ObjectDef[] = [
-  o(1, 'can', 'Soda can', 10, 5, 0, 1.25, 0.15, 0.28, 0.08, 45, 'husk'),
-  o(2, 'duck', 'Rubber duck', 30, 14, 60, 1.2, 0.2, 0.38, 0.1, 60, 'husk'),
-  o(3, 'melon', 'Watermelon', 80, 35, 180, 1.7, 0.46, 0.75, 0.16, 100, 'shatter'),
-  o(4, 'clock', 'Alarm clock', 200, 85, 900, 1.7, 0.24, 0.62, 0.14, 85, 'husk'),
-  o(5, 'bowling', 'Bowling ball', 500, 210, 3000, 1.3, 0.8, 0.7, 0.2, 110, 'shatter'),
-  o(6, 'tv', 'Old TV', 1200, 500, 16000, 1.45, 0.56, 0.8, 0.2, 110, 'shatter'),
-  o(7, 'piggy', 'Piggy bank', 2800, 1200, 40000, 1.3, 0.7, 0.8, 0.2, 120, 'shatter'),
-  o(8, 'engine', 'Engine block', 6500, 2800, 120000, 1.4, 0.55, 0.95, 0.28, 130, 'shatter'),
-  o(9, 'safe', 'Safe', 15000, 6500, 180000, 1.5, 0.36, 1.0, 0.3, 140, 'husk'),
-  o(10, 'gold', 'Gold bar', 34000, 15000, 450000, 0.9, 0.3, 0.9, 0.3, 120, 'husk'),
-  o(11, 'meteor', 'Meteorite', 75000, 34000, 1100000, 1.4, 0.68, 1.1, 0.35, 150, 'shatter'),
+  o(1, 'can', 'Soda can', 10, 5, 0, 1.25, 0.14, 0.28, 0.08, 45, 'husk'),
+  o(2, 'duck', 'Rubber duck', 30, 14, 60, 1.2, 0.26, 0.38, 0.1, 60, 'husk'),
+  o(3, 'melon', 'Watermelon', 80, 35, 180, 1.7, 0.66, 0.75, 0.16, 100, 'shatter'),
+  o(4, 'clock', 'Alarm clock', 200, 85, 900, 1.7, 0.27, 0.62, 0.14, 85, 'husk'),
+  o(5, 'bowling', 'Bowling ball', 500, 210, 3000, 1.3, 0.93, 0.7, 0.2, 110, 'shatter'),
+  o(6, 'tv', 'Old TV', 1200, 470, 16000, 1.45, 0.5, 0.8, 0.2, 110, 'shatter'),
+  o(7, 'piggy', 'Piggy bank', 2800, 1100, 40000, 1.3, 0.9, 0.8, 0.2, 120, 'shatter'),
+  o(8, 'engine', 'Engine block', 6500, 2600, 120000, 1.4, 0.64, 0.95, 0.28, 130, 'shatter'),
+  o(9, 'safe', 'Safe', 15000, 5900, 180000, 1.5, 0.4, 1.0, 0.3, 140, 'husk'),
+  o(10, 'gold', 'Gold bar', 34000, 13800, 450000, 0.9, 0.42, 0.9, 0.3, 120, 'husk'),
+  o(11, 'meteor', 'Meteorite', 75000, 31500, 1000000, 1.4, 0.9, 1.1, 0.35, 150, 'shatter'),
   // The Diamond: payout is the finale (Phase 3), not money. Plain break burst until then.
-  o(12, 'diamond', 'The Diamond', 90000, 0, 3000000, 1.2, 0.86, 1.2, 0.35, 450, 'shatter', true),
+  o(12, 'diamond', 'The Diamond', 105000, 0, 3000000, 1.2, 0.95, 1.2, 0.35, 450, 'shatter', true),
 ];
 
 // ---------------------------------------------------------------- upgrades
@@ -186,6 +186,7 @@ export const CONFIG = {
     plateThickness: 0.6,
     velSmooth: 18, // exponential smoothing of plate velocity (higher = snappier)
     contactEps: 0.02,
+    minCrushTime: 0.55, // however strong the press, an object takes this long to give way
     rampStart: 0.45, // pressure starts at this fraction and builds...
     rampTime: 0.35, // ...over this many seconds of contact
     retractTo: 3.5, // after a break / overheat the plate lifts at least this high
@@ -199,6 +200,10 @@ export const CONFIG = {
     unlockAt: 40,
     riskZone: 75,
     riskBonus: 1.25,
+    redZone: 90, // right on the edge
+    redBonus: 1.5,
+    streakStep: 0.1, // each hot break in a row adds this...
+    streakMax: 5, // ...up to this many times
     warnAt: 55, // gauge colour / steam starts here
   },
   flow: {
